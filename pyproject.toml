@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "qpick-agentic-ticketing"
 version = "1.0.1"
-description = "QPick Agentic Ticketing — a local terminal control desk for Git projects, multi-model coding workers (Claude, Codex, Gemini, Copilot, local Qwen), worktrees, quotas, and SSH machines."
+description = "QPick Agentic Ticketing - local terminal control desk for Git projects, cloud coding agents (Claude, Codex, Gemini, Copilot), and any local or remote Ollama or OpenAI-compatible coder (StarCoder, DeepSeek, CodeLlama, Qwen, etc.) across macOS, Linux, and Windows."
 readme = "README.md"
 license = {text = "MIT"}
 authors = [

@@ -25,7 +25,7 @@ else
   esac
 fi
 if [ -d "${1:-}" ]; then cd "$1"; shift; fi
-ok() { curl -s -m 5 -o /dev/null "http://127.0.0.1:$PORT/health"; case $? in 0|28) return 0;; *) return 1;; esac; }   # 28 = no reply in time: up but busy
+ok() { curl -s -m 5 -o /dev/null "http://127.0.0.1:$PORT/health" || curl -s -m 5 -o /dev/null "http://127.0.0.1:$PORT/v1/models"; case $? in 0|28) return 0;; *) return 1;; esac; }   # 28 = no reply in time: up but busy
 if [ "$ENDPOINT" = - ] && ! ok; then
   echo "qcode: opening a tunnel to ${QBACKEND:-sophie}"
   ssh -f -N -o ExitOnForwardFailure=yes -o ConnectTimeout=15 -L "$PORT:127.0.0.1:$REMOTE_PORT" "$HOSTSSH" || { echo "qcode: cannot reach ${QBACKEND:-sophie}" >&2; exit 1; }

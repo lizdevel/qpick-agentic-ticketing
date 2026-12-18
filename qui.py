@@ -25,7 +25,7 @@ GUIDE = [
 ]
 TUTORIALS = [
     ("1. Getting Started & Navigation", [
-        "Welcome to QPick — the ticket & worker control desk.",
+        "Welcome to QPick - the ticket & worker control desk.",
         "",
         "Switching Screens:",
         "  • F1–F12 or Left/Right arrows (Ctrl-N / Ctrl-P) move between tabs.",

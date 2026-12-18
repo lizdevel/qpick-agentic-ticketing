@@ -1421,13 +1421,59 @@ def machines_menu(scr):
     machines = current.setdefault("machines", {key: {k: v for k, v in item.items() if k not in ("tree", "branch")}
                                                for key, item in M.items()})
     keys = list(machines)
-    choice = pick_list(scr, "Local machines", ["Add machine", *[machines[key]["name"] for key in keys]])
+    choice = pick_list(scr, "Local & remote model machines", ["Add machine", "Quick-add Ollama / OpenAI model (local or remote)", *[machines[key]["name"] for key in keys]])
     if choice is None: return ""
-    key = keys[choice - 1] if choice else None
+    if choice == 1:
+        from urllib.parse import urlsplit
+        endpoint = ask_line(scr, "Ollama / OpenAI API base URL (local or remote)", "http://127.0.0.1:11434/v1")
+        if not endpoint: return ""
+        address = urlsplit(endpoint)
+        if address.scheme not in ("http", "https") or not address.hostname or address.username or address.password or address.query or address.fragment:
+            return "Use an HTTP(S) base URL without credentials, query, or fragment"
+        ep = endpoint.rstrip("/")
+        found_models = []
+        for probe in (ep + "/models", f"{address.scheme}://{address.netloc}/api/tags"):
+            try:
+                data = json.load(urllib.request.urlopen(probe, timeout=3))
+                if isinstance(data.get("data"), list):
+                    found_models = [m.get("id") for m in data["data"] if m.get("id")]
+                elif isinstance(data.get("models"), list):
+                    found_models = [m.get("name") for m in data["models"] if m.get("name")]
+                if found_models:
+                    break
+            except Exception:
+                pass
+        if found_models:
+            mi = pick_list(scr, f"Models at {ep}", found_models + ["Type a model ID...", "Cancel"])
+            if mi is None or mi == len(found_models) + 1:
+                return ""
+            model_id = ask_line(scr, "Model ID (e.g. starcoder2, deepseek-coder-v2, qwen2.5-coder)", "starcoder2") if mi == len(found_models) else found_models[mi]
+        else:
+            model_id = ask_line(scr, "Model ID (e.g. starcoder2, deepseek-coder-v2, codellama, qwen2.5-coder)", "starcoder2")
+        if not model_id: return ""
+        label = ask_line(scr, "Display name", model_id.split(":")[0])
+        if not label: return ""
+        try:
+            used_ports = {int(v.get("port", 8091)) for v in machines.values()}
+            port = 8091
+            while port in used_ports:
+                port += 1
+            slug, machine = qproject.machine_entry(label, "", str(port), "11434", model_id.strip(), "")
+            if slug in machines:
+                return "That machine name already exists"
+            machine["endpoint"] = ep
+            machines[slug] = machine
+            current["connect_qwen"] = True
+            qproject.save(config)
+            RESTART_PROJECT[0] = PROJECT_KEY
+            return f"Added {label} ({model_id})"
+        except ValueError as error:
+            return str(error)
+    key = keys[choice - 2] if choice > 1 else None
     existing = machines.get(key, {})
     fields = (("name", "Display name", ""), ("ssh", "SSH hostname or user@hostname (blank for API only)", ""),
               ("port", "Local tunnel port", "8091"), ("remote_port", "Remote model port", "8091"),
-              ("model", "Model ID", "qwen4-35b-a3b"), ("qwen4", "Remote model controller path (optional)", ""))
+              ("model", "Model ID (e.g. starcoder2, qwen4-35b-a3b, deepseek-coder-v2)", "qwen4-35b-a3b"), ("qwen4", "Remote model controller path (optional)", ""))
     if key:
         operation = pick_list(scr, existing["name"], ["Edit machine", "Remove from qpick", "Cancel"])
         if operation is None or operation == 2: return ""
@@ -1462,7 +1508,7 @@ def machines_menu(scr):
                 if not path or not re.fullmatch(r"/[A-Za-z0-9_./-]+", path): return "Use an absolute controller path"
                 machine.update(hardware="dell-1u", fan_controller=path)
         if key is None and slug in machines: return "That machine name already exists"
-        if any(v["port"] == machine["port"] and k != key for k, v in machines.items()):
+        if machine["ssh"] and any(v["port"] == machine["port"] and k != key for k, v in machines.items() if v.get("ssh")):
             return "That local tunnel port is already assigned"
         machines[key or slug] = machine
         current["connect_qwen"] = True
@@ -2058,10 +2104,10 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False):
     if worker == "shell":
         lbl = ", ".join(ids)
         if sys.platform == "win32":
-            FG.append((["cmd.exe"], f"Interactive shell · {lbl}", "network"))
+            FG.append((["cmd.exe"], f"Interactive shell · {lbl}"))
         else:
             FG.append((["sh", "-c", 'cd "$1" && echo "QPick interactive shell for $2 (type exit to return to QPick)" && exec "${SHELL:-/bin/sh}"', "qpick", DIR, lbl],
-                       f"Interactive shell · {lbl}", "network"))
+                       f"Interactive shell · {lbl}"))
         return "Opening interactive shell"
     root = os.path.expanduser(tree_of(worker))
     if not os.path.isdir(root):
@@ -2103,7 +2149,7 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False):
     if model != "default" and worker in ("claude", "codex", "gemini"):
         argv += ["--model", model]
     FG.append((["sh", "-c", 'cd "$1" && shift && exec "$@"', "qpick", root, *argv, prompt],
-               f"Interactive{' (unsandboxed)' if unsandboxed else ''} {worker} · {', '.join(ids)}", "network"))
+               f"Interactive{' (unsandboxed)' if unsandboxed else ''} {worker} · {', '.join(ids)}"))
     return f"Opening {worker}" + (" (unsandboxed)" if unsandboxed else "")
 
 def open_worktree_menu(scr, ticket=None):
@@ -7323,7 +7369,10 @@ def ui(scr, rows):
                 argv = ["less", "-P", "Press Q to go back to QPick  (line %lt/%L)"] + argv[1:]
                 why = why.replace("(q comes back)", "(Press Q to go back to QPick)")
                 if "Press Q" not in why: why += "  (Press Q to go back to QPick)"
-            curses.endwin(); print("\n" + why + "\n$ " + " ".join(argv))
+            curses.noraw(); curses.echo(); curses.endwin()
+            if sys.platform != "win32":
+                subprocess.run(["stty", "sane"], check=False)
+            print("\n" + why + "\n$ " + " ".join(argv))
             if len(item) > 2:   # record the session so it shows on that machine's tab afterwards
                 rec = os.path.join(OUT, "session.%s.txt" % item[2]); rc = subprocess.call(["script", "-q", rec] + argv)
                 try: txt = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", open(rec, errors="replace").read())
@@ -7341,7 +7390,7 @@ def ui(scr, rows):
                     color = reset = dim = ""
                 print("\n  %s%s %s%s" % (color, icon, status, reset))
                 input("%s  Press Enter to return to QPick...%s " % (dim, reset))
-            curses.raw(); scr.clear(); scr.refresh()
+            curses.raw(); curses.noecho(); scr.clear(); scr.refresh()
         new = [d for d in review_items() if d["res"] == "QUESTION" and d["status"] != "NEEDS INPUT" and review_key(d) not in WARNED and review_key(d) not in muted_runs]
         if new:
             manual = next((d for d in new if not d["auto"]), None)
