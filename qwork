@@ -162,10 +162,10 @@ PY
         case "$PERM_MODE" in
           full)
             export COPILOT_ALLOW_ALL=true
-            argv=("$COPILOT_BIN" --allow-all --add-dir "$OUT" --no-ask-user -s);;
-          ask) argv=("$COPILOT_BIN" --add-dir "$OUT" -s);;
-          read-only) argv=("$COPILOT_BIN" --no-ask-user -s);;
-          *) argv=("$COPILOT_BIN" --allow-tool write --add-dir "$OUT" --no-ask-user -s);;
+            argv=("$COPILOT_BIN" --allow-all --add-dir "$OUT" --no-ask-user --output-format json --stream on);;
+          ask) argv=("$COPILOT_BIN" --add-dir "$OUT" --output-format json --stream on);;
+          read-only) argv=("$COPILOT_BIN" --no-ask-user --output-format json --stream on);;
+          *) argv=("$COPILOT_BIN" --allow-tool write --add-dir "$OUT" --no-ask-user --output-format json --stream on);;
         esac;;
       claude)
         case "$PERM_MODE" in
@@ -176,46 +176,43 @@ PY
         esac;;
       codex)
         case "$PERM_MODE" in
-          full) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s danger-full-access --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
-          ask) argv=("${QPICK_CODEX_BIN:-codex}" -a on-request exec -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
-          read-only) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s read-only --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
-          *) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          full) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec --json -C "$DIR" -s danger-full-access --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          ask) argv=("${QPICK_CODEX_BIN:-codex}" -a on-request exec --json -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          read-only) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec --json -C "$DIR" -s read-only --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          *) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec --json -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
         esac;;
       gemini)
         AGY_BIN="${QPICK_AGY_BIN:-$(command -v agy 2>/dev/null || echo "$HOME/.gemini/bin/agy")}"
         if [ "${PERM_MODE}" = "full" ]; then
-          argv=("$AGY_BIN" --mode auto --dangerously-skip-permissions ${UM:+--model "$UM"})
+          argv=("$AGY_BIN" --mode auto --output-format stream-json --dangerously-skip-permissions ${UM:+--model "$UM"})
         elif [ "${PERM_MODE}" = "read-only" ]; then
-          argv=("$AGY_BIN" --mode plan --sandbox ${UM:+--model "$UM"})
+          argv=("$AGY_BIN" --mode plan --output-format stream-json --sandbox ${UM:+--model "$UM"})
         else
           local mode=accept-edits
           [ ! -f "$OUT/$id.auto" ] || mode=auto
-          argv=("$AGY_BIN" --mode "$mode" --sandbox ${UM:+--model "$UM"})
+          argv=("$AGY_BIN" --mode "$mode" --output-format stream-json --sandbox ${UM:+--model "$UM"})
         fi;;
       *) argv=();;
     esac
     if [ "$work_mode" != EXECUTE ]; then
       case "$worker" in
-        copilot) argv=("${QPICK_COPILOT_BIN:-copilot}" --no-ask-user -s);;
+        copilot) argv=("${QPICK_COPILOT_BIN:-copilot}" --no-ask-user --output-format json --stream on);;
         claude) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --tools "Read,Grep,Glob" --permission-mode plan --model "${UM:-sonnet}" --effort "${UE:-low}");;
-        codex) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s read-only --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+        codex) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec --json -C "$DIR" -s read-only --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
         gemini)
           AGY_BIN="${QPICK_AGY_BIN:-$(command -v agy 2>/dev/null || echo "$HOME/.gemini/bin/agy")}"
           if [ "${PERM_FULL:-0}" = "1" ]; then
-            argv=("$AGY_BIN" --mode plan --dangerously-skip-permissions ${UM:+--model "$UM"})
+            argv=("$AGY_BIN" --mode plan --output-format stream-json --dangerously-skip-permissions ${UM:+--model "$UM"})
           else
-            argv=("$AGY_BIN" --mode plan --sandbox ${UM:+--model "$UM"})
+            argv=("$AGY_BIN" --mode plan --output-format stream-json --sandbox ${UM:+--model "$UM"})
           fi;;
       esac
     fi
     if [ "${#argv[@]}" -gt 0 ]; then
-      if [ "$worker" = claude ]; then
-        python3 "$launcher" "$OUT" "$worker" "${UM:-default}" "$DIR" "$DEADLINE" "$WT" "$1" "${argv[@]}" 2>&1 |
-          "$(dirname "$QCODE")/qstream" >>"$OUT/$id.log" || echo "[qwork: $worker failed]" >>"$OUT/$id.log"
-      else
-        python3 "$launcher" "$OUT" "$worker" "${UM:-default}" "$DIR" "$DEADLINE" "$WT" "$1" "${argv[@]}" >>"$OUT/$id.log" 2>&1 ||
-          echo "[qwork: $worker exited with $?]" >>"$OUT/$id.log"
-      fi
+      python3 "$launcher" "$OUT" "$worker" "${UM:-default}" "$DIR" "$DEADLINE" "$WT" "$1" "${argv[@]}" 2>&1 |
+        QBACKEND="$worker" "$(dirname "$QCODE")/qstream" >>"$OUT/$id.log"
+      local rc=${PIPESTATUS[0]}
+      [ "$rc" -eq 0 ] || echo "[qwork: $worker exited with $rc]" >>"$OUT/$id.log"
       return
     fi
     local profile_mode guidance qwen_prompt
@@ -346,8 +343,9 @@ DESIGN
   fi
   rm -f "$OUT/$id.handover-request" "$OUT/$id.allow-full"
   case "$w" in
-    QUESTION|ADR|CHECK) printf 'PENDING\n' >"$OUT/$id.state" ;;
+    DONE|NOCHANGE) rm -f "$OUT/$id.state" ;;
     PARTIAL) printf 'PARTIAL\n' >"$OUT/$id.state" ;;
+    *) printf 'PENDING\n' >"$OUT/$id.state" ;;
   esac
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$mins" "$w" "$n" "${QBACKEND:-sophie}" "$chk" >>"$OUT/summary.tsv"
   if [ -s "$OUT/$id.group" ] && [ "$w" = DONE ]; then

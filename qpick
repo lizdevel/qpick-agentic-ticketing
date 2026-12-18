@@ -5597,7 +5597,7 @@ def trace_set(scr, b):
         c[k] = v
     open(os.path.join(OUT, "trace." + b), "w").write("".join("%s=%s\n" % kv for kv in c.items()))
     return "%s: full trace on -> %s/%s, new file at %s MB (%s), deleted after %s days" % (b, c["dir"], b, c["maxmb"] if c["maxmb"] != "0" else "no limit", c["split"], c["keepdays"] if c["keepdays"] != "0" else "never")
-DONE_RESULTS = ("DONE", "NOCHANGE", "BLOCKED", "PARTIAL")
+DONE_RESULTS = ("DONE", "NOCHANGE", "PARTIAL")
 def stopped_early():
     """runs that ended without the model saying it finished, and that nobody has decided about yet"""
     active = progress_ids()
@@ -6311,6 +6311,7 @@ def done_action(scr, d):
         "Quick test on Sophie",
         "Full test suite on Sophie",
         "Undo change (keep patch in undone/)",
+        "Put in Check",
         "Remove from Done",
     ]
     title = f"{t} · {d['res']} · {d['who']} ({d.get('when', '-')})"
@@ -6387,6 +6388,14 @@ def done_action(scr, d):
             return "undid %s; its patch is kept in %s/undone" % (t, OUT)
         return "not undone"
     if choice == 9:
+        reason = ask_line(scr, f"Reason for putting {t} in Check", "Needs review (moved from Done)")
+        if not reason:
+            return "cancelled"
+        desk_edit(t, "status", "open")
+        RELOAD[0] = True
+        worker_ = d.get("who") if d.get("who") in WORKERS else (WORKERS[0] if WORKERS else "gemini")
+        return send_ticket_to_check(t, worker_, reason)
+    if choice == 10:
         clear_ticket_run(t)
         return t + " removed from Done"
     return ""
@@ -7186,7 +7195,7 @@ def ui(scr, rows):
                 y = grid.row(values, limit, absolute_i == review_sel)
                 cells(scr, y, r_, w, grid, HOFF[0])
         elif name == "Done":
-            DL = [d for d in done_list() if (d["res"] in DONE_RESULTS or d["patch"]) and not d["state"].startswith(("staged", "committed"))]
+            DL = [d for d in done_list() if d["res"] in DONE_RESULTS and not d["state"].startswith(("staged", "committed"))]
             dsel = max(0, min(dsel, len(DL) - 1))
             room = table_page(h - NBAR[0] - 7)
             dtop = dsel // room * room
@@ -8432,7 +8441,7 @@ def ui(scr, rows):
                     bg(send_reviews, [(it["id"], it["who"], "Approved ADR recommendation: " + it["message"], it["patch"]) for it in items])
                     note = "Sending approved ADRs back to their workers"
         elif name == "Done":
-            DL = [d for d in done_list() if (d["res"] in DONE_RESULTS or d["patch"]) and not d["state"].startswith(("staged", "committed"))]
+            DL = [d for d in done_list() if d["res"] in DONE_RESULTS and not d["state"].startswith(("staged", "committed"))]
             if k == curses.KEY_PPAGE: dsel = max(0, dsel-room)
             elif k == curses.KEY_NPAGE: dsel = max(0, min(len(DL)-1, dsel+room))
             elif k == curses.KEY_HOME: dsel = 0

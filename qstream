@@ -1,16 +1,65 @@
 #!/usr/bin/env python3
-# qstream: turn Qwen Code's stream-json events into short readable lines as they happen
-import json, sys, time
+"""qstream: stream-json / jsonl event formatter for all QPick workers (thinking, tools, text, results)."""
+import json
+import os
+import sys
+import time
+
+WORKER = os.environ.get("QBACKEND", "agent")
+MARKERS = ("ADR:", "QUESTION:", "RESULT:", "PLAN_BEGIN", "RESEARCH_BEGIN")
 LAST = [None]
-def short(x, n=160):
+THINK_BUF = []
+
+
+def short(x, n=240):
     x = x if isinstance(x, str) else json.dumps(x)
-    x = " ".join(x.split()); return x if len(x) <= n else x[:n] + "..."
-for line in sys.stdin:
-    line = line.strip()
-    if not line: continue
-    try: e = json.loads(line)
-    except ValueError: print(line, flush=True); continue
-    t = time.strftime("%H:%M:%S"); typ = e.get("type")
+    x = " ".join(x.split())
+    return x if len(x) <= n else x[:n] + "..."
+
+
+def flush_thinking(t):
+    if not THINK_BUF:
+        return
+    print_thinking(t, "".join(THINK_BUF))
+    THINK_BUF.clear()
+
+
+def print_thinking(t, text):
+    text = (text or "").strip()
+    if not text:
+        return
+    if len(text) > 4000:
+        text = text[:4000] + "\n... [thinking truncated]"
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return
+    print(f"{t}  (thinking) {lines[0]}", flush=True)
+    for ln in lines[1:]:
+        print(f"{t}             {ln}", flush=True)
+
+
+def print_text(t, text):
+    text = (text or "").strip()
+    if not text:
+        return
+    out_lines = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith(MARKERS):
+            if out_lines:
+                print(f"{t} {WORKER}: " + "\n".join(out_lines), flush=True)
+                out_lines.clear()
+            print(s, flush=True)
+        else:
+            out_lines.append(raw)
+    if out_lines:
+        body = "\n".join(out_lines).strip()
+        if body:
+            print(f"{t} {WORKER}: {body}", flush=True)
+
+
+def handle_claude_style(t, e):
+    typ = e.get("type")
     msg = e.get("message") or {}
     content = msg.get("content") if isinstance(msg, dict) else None
     usage = msg.get("usage", {}) if isinstance(msg, dict) else {}
@@ -20,28 +69,180 @@ for line in sys.stdin:
         total = stat.get("context_window_size") or stat.get("context_window")
         used = stat.get("used_tokens") or stat.get("input_tokens")
         if isinstance(total, int) and total > 0 and isinstance(used, int):
-            print("[context: %d/%d]" % (used, total), flush=True)
+            print(f"[context: {used}/{total}]", flush=True)
             break
+
     if typ == "assistant" and isinstance(content, list):
+        flush_thinking(t)
         for c in content:
-            if c.get("type") == "text" and c.get("text", "").strip(): print(c["text"].strip() if c["text"].strip().startswith(("ADR:", "QUESTION:", "RESULT:", "PLAN_BEGIN", "RESEARCH_BEGIN")) else "%s qwen: %s" % (t, c["text"].strip()), flush=True)
-            elif c.get("type") in ("tool_use", "tool_call"): print("%s  -> %s %s" % (t, c.get("name", "tool"), short(c.get("input", c.get("args", "")))), flush=True)
-            elif c.get("type") == "thinking" and c.get("thinking", "").strip(): print("%s  (thinking) %s" % (t, short(c["thinking"])), flush=True)
-    elif typ == "user" and isinstance(content, list):
+            if not isinstance(c, dict):
+                continue
+            ct = c.get("type")
+            if ct in ("thinking", "thought", "reasoning"):
+                print_thinking(t, c.get("thinking") or c.get("thought") or c.get("reasoning") or c.get("text"))
+            elif ct in ("tool_use", "tool_call"):
+                print(f"{t}  -> {c.get('name', 'tool')} {short(c.get('input', c.get('args', '')), 300)}", flush=True)
+            elif ct == "text":
+                print_text(t, c.get("text"))
+        return True
+
+    if typ == "user" and isinstance(content, list):
+        flush_thinking(t)
         for c in content:
-            if c.get("type") == "tool_result":
-                r = c.get("content"); r = r if isinstance(r, str) else json.dumps(r)
-                print("%s  <- %s%s" % (t, "ERROR " if c.get("is_error") else "", short(r, 120)), flush=True)
-    elif typ == "result":
-        if e.get("result"): print(e["result"], flush=True)
-        print("%s  [finished: %s, %s turns, %.0fs]" % (t, e.get("subtype", ""), e.get("num_turns", "?"), (e.get("duration_ms") or 0) / 1000), flush=True)
-    elif typ == "system" and e.get("subtype") in ("task_started", "task_progress", "task_notification"):
-        detail = e.get("description") or e.get("summary") or e.get("status") or ""
-        print("%s [subagent %s] %s · %s" % (t, e["subtype"].removeprefix("task_"), e.get("task_id", ""), short(detail, 240)), flush=True)
-    elif typ == "system" and e.get("subtype") == "init": print("%s  [started: model %s]" % (t, e.get("model", "?")), flush=True)
-    elif typ == "stream_event":
+            if isinstance(c, dict) and c.get("type") == "tool_result":
+                r = c.get("content")
+                r = r if isinstance(r, str) else json.dumps(r)
+                print(f"{t}  <- {'ERROR ' if c.get('is_error') else ''}{short(r, 240)}", flush=True)
+        return True
+
+    if typ in ("thinking", "thought", "reasoning"):
+        print_thinking(t, e.get("thinking") or e.get("thought") or e.get("reasoning") or e.get("text"))
+        return True
+
+    if typ in ("tool_use", "tool_call"):
+        flush_thinking(t)
+        print(f"{t}  -> {e.get('name', e.get('tool', 'tool'))} {short(e.get('input', e.get('args', '')), 300)}", flush=True)
+        return True
+
+    if typ == "tool_result":
+        flush_thinking(t)
+        r = e.get("content", e.get("output", ""))
+        r = r if isinstance(r, str) else json.dumps(r)
+        print(f"{t}  <- {'ERROR ' if e.get('is_error') else ''}{short(r, 240)}", flush=True)
+        return True
+
+    if typ == "message":
+        role = e.get("role")
+        if role == "assistant" or "content" in e:
+            c = e.get("content")
+            if isinstance(c, str):
+                print_text(t, c)
+            elif isinstance(c, list):
+                for part in c:
+                    if isinstance(part, dict):
+                        pt = part.get("type")
+                        if pt in ("thinking", "thought", "reasoning"):
+                            print_thinking(t, part.get("thinking") or part.get("thought") or part.get("text"))
+                        elif pt == "text":
+                            print_text(t, part.get("text"))
+        return True
+
+    if typ == "result":
+        flush_thinking(t)
+        if e.get("result"):
+            print_text(t, str(e["result"]))
+        print("%s  [finished: %s, %s turns, %.0fs]" % (t, e.get("subtype", e.get("status", "")), e.get("num_turns", "?"), (e.get("duration_ms") or 0) / 1000), flush=True)
+        return True
+
+    if typ == "system":
+        sub = e.get("subtype")
+        if sub in ("task_started", "task_progress", "task_notification"):
+            detail = e.get("description") or e.get("summary") or e.get("status") or ""
+            print(f"{t} [subagent {sub.removeprefix('task_')}] {e.get('task_id', '')} · {short(detail, 240)}", flush=True)
+        elif sub == "init":
+            print(f"{t}  [started: model {e.get('model', '?')}]", flush=True)
+        return True
+
+    if typ == "stream_event":
         ev = e.get("event") or {}
-        if ev.get("type") == "goal_state":
+        evt = ev.get("type")
+        if evt == "goal_state":
             a = (ev.get("goal_state") or {}).get("activity")
-            if a and a != LAST[0]: LAST[0] = a; print("%s  [%s]" % (t, a), flush=True)
-    elif typ not in ("assistant", "user", "system"): print("%s  [%s]" % (t, typ), flush=True)
+            if a and a != LAST[0]:
+                LAST[0] = a
+                print(f"{t}  [{a}]", flush=True)
+        elif evt == "content_block_delta":
+            delta = ev.get("delta") or {}
+            if delta.get("type") in ("thinking_delta", "reasoning_delta"):
+                chunk = delta.get("thinking") or delta.get("reasoning") or delta.get("text") or ""
+                THINK_BUF.append(chunk)
+                if "\n" in chunk:
+                    flush_thinking(t)
+        elif evt == "content_block_stop":
+            flush_thinking(t)
+        return True
+
+    return False
+
+
+def handle_codex(t, e):
+    typ = e.get("type")
+    if typ == "item.started":
+        item = e.get("item") or {}
+        if item.get("type") == "command_execution":
+            print(f"{t}  -> bash {short(item.get('command', ''), 300)}", flush=True)
+        elif item.get("type") in ("mcp_tool_call", "function_call"):
+            print(f"{t}  -> {item.get('name', item.get('tool', 'tool'))} {short(item.get('arguments', ''), 300)}", flush=True)
+        return True
+    if typ == "item.completed":
+        item = e.get("item") or {}
+        it = item.get("type")
+        if it == "reasoning":
+            txt = item.get("text") or item.get("summary") or ""
+            if isinstance(txt, list):
+                txt = "\n".join(str(x) for x in txt)
+            print_thinking(t, txt)
+        elif it == "command_execution":
+            out = item.get("aggregated_output") or item.get("output") or ""
+            rc = item.get("exit_code", "?")
+            print(f"{t}  <- (exit {rc}) {short(out, 240)}", flush=True)
+        elif it == "file_change":
+            changes = item.get("changes") or item.get("path") or ""
+            print(f"{t}  -> edit {short(changes, 300)}", flush=True)
+        elif it in ("mcp_tool_call", "function_call"):
+            print(f"{t}  -> {item.get('name', item.get('tool', 'tool'))} {short(item.get('arguments', ''), 300)}", flush=True)
+        elif it == "agent_message":
+            print_text(t, item.get("text") or "")
+        return True
+    if typ == "turn.completed":
+        usage = e.get("usage")
+        if isinstance(usage, dict):
+            print(f"[tokens: in={usage.get('input_tokens', 0)} out={usage.get('output_tokens', 0)}]", flush=True)
+        return True
+    if typ == "thread.started":
+        print(f"{t}  [codex thread {e.get('thread_id', '')}]", flush=True)
+        return True
+    return False
+
+
+def handle_copilot(t, e):
+    typ = e.get("type") or ""
+    data = e.get("data") if isinstance(e.get("data"), dict) else e
+    if typ in ("assistant.reasoning", "assistant.thinking"):
+        print_thinking(t, data.get("content") or data.get("reasoningText") or data.get("text") or "")
+        return True
+    if typ == "tool.execution_start":
+        print(f"{t}  -> {data.get('toolName', data.get('name', 'tool'))} {short(data.get('arguments', ''), 300)}", flush=True)
+        return True
+    if typ == "tool.execution_complete":
+        res = data.get("result") or data.get("output") or ""
+        print(f"{t}  <- {short(res, 240)}", flush=True)
+        return True
+    if typ == "assistant.message":
+        print_text(t, data.get("content") or data.get("text") or "")
+        return True
+    return False
+
+
+for raw_line in sys.stdin:
+    line = raw_line.strip()
+    if not line:
+        continue
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        print(raw_line.rstrip("\n"), flush=True)
+        continue
+    if not isinstance(ev, dict):
+        print(line, flush=True)
+        continue
+    t = time.strftime("%H:%M:%S")
+    if handle_codex(t, ev):
+        continue
+    if handle_copilot(t, ev):
+        continue
+    if handle_claude_style(t, ev):
+        continue
+    print(f"{t}  [{ev.get('type', 'event')}]", flush=True)
+
+flush_thinking(time.strftime("%H:%M:%S"))
