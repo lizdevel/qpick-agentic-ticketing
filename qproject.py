@@ -719,7 +719,9 @@ def activate(args):
     if not Path(project["root"]).expanduser().is_dir():
         raise ValueError("The checkout for %s is missing. Choose another project or add its new path." % project["name"])
     root = root_folder(project["root"])
-    original_out = os.environ.get("OUT")
+    prev_key = os.environ.get("QPICK_PROJECT_KEY")
+    inherit_env = not prev_key or prev_key == key
+    original_out = os.environ.get("OUT") if inherit_env else None
     out = Path(original_out).expanduser().resolve() if original_out else desk_path(config, key)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     for worker, preference in project.get("worker_models", {}).items():
@@ -738,9 +740,10 @@ def activate(args):
         base_ref = cur_br or "HEAD"
         project["base"] = base_ref
     merge = project.get("merge") or (str(Path.home() / "liz-dev-qwen-merge") if project.get("legacy") else str(out / "worktrees" / "merge"))
+    env_tickets = os.environ.get("TICKETS") if inherit_env else None
     os.environ.update(OUT=str(out), SRC=str(root), QPICK_PROJECT_ROOT=str(root), QPICK_BASE_REF=base_ref,
                       QPICK_PROJECT_KEY=key, QPICK_LEGACY="1" if project.get("legacy") else "0",
-                      MERGE_DIR=os.path.expanduser(merge), TICKETS=os.environ.get("TICKETS") or os.path.expanduser(ticket_path or default_glob))
+                      MERGE_DIR=os.path.expanduser(merge), TICKETS=env_tickets or os.path.expanduser(ticket_path or default_glob))
     os.environ["QPICK_SOPHIE_HOST"] = project.get("sophie_host", "qwen-sophie")
     os.environ["QPICK_3060_HOST"] = project.get("gpu_host", "qwen-3060")
     os.environ["QPICK_MACHINES"] = json.dumps(machines(project, out))

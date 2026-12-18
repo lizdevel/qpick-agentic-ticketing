@@ -2135,7 +2135,7 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False, perm_mode=None):
         if sys.platform == "win32":
             FG.append((["cmd.exe"], f"Interactive shell · {lbl}"))
         else:
-            FG.append((["sh", "-c", 'cd "$1" && echo "QPick interactive shell for $2 (type exit to return to QPick)" && exec "${SHELL:-/bin/sh}"', "qpick", DIR, lbl],
+            FG.append((["sh", "-c", 'cd "$1" && unset OUT TICKETS SRC MERGE_DIR QPICK_PROJECT_ROOT QPICK_BASE_REF QPICK_PROJECT_KEY QPICK_LEGACY QPICK_MACHINES QPICK_WORKTREES && echo "QPick interactive shell for $2 (type exit to return to QPick)" && exec "${SHELL:-/bin/sh}"', "qpick", DIR, lbl],
                        f"Interactive shell · {lbl}"))
         return "Opening interactive shell"
     root = os.path.expanduser(tree_of(worker))
