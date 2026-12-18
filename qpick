@@ -6368,9 +6368,10 @@ def send_reviews(requests, label="ADRs", auto_replying=False):
         label = ("Not sent · " + failed[0]) if failed else f"{ticket} · {label} queued on {worker}"
     REVIEW_NOTICES.append((label, queued, failed, auto_replying))
 
-def review_items(adr=False):
+def review_items(adr=False, rows=None):
     active = progress_ids()
-    closed_ids = {r["ticket"] for r in load() if r["_closed"]} | set(merged_ids()) | set(ticked_ids())
+    ticket_rows = rows if rows is not None else load()
+    closed_ids = {r["ticket"] for r in ticket_rows if r["_closed"]} | set(merged_ids()) | set(ticked_ids())
     items = []
     for run in done_list():
         ticket = run["id"]
@@ -7342,6 +7343,9 @@ def ui(scr, rows):
             for line in combined[:max(0, bottom-y)]:
                 put(y, x, line, auto_scroll=False); y += 1
     while True:
+        if RELOAD[0]:
+            RELOAD[0] = False
+            rows[:] = load()
         if tab != last_tab:
             HOFF[0] = 0
             if TABS[tab] == "Control": control_seen[0] = NEWOUT["all"]
@@ -7387,8 +7391,11 @@ def ui(scr, rows):
             except curses.error: pass
             x = 2
         update_muted_runs()
-        has_chk = any(review_key(it) not in muted_runs for it in review_items()) or bool(merge_reviews())
-        has_adr = any(review_key(it) not in muted_runs for it in review_items(True))
+        check_reviews = review_items(rows=rows)
+        adr_reviews = review_items(True, rows)
+        merge_review_items = merge_reviews()
+        has_chk = any(review_key(it) not in muted_runs for it in check_reviews) or bool(merge_review_items)
+        has_adr = any(review_key(it) not in muted_runs for it in adr_reviews)
         has_files = any(it["status"] == "open" for it in qartifacts.list_files(OUT))
         for i, t in enumerate(TABS):
             if i < first_: continue
@@ -7510,8 +7517,8 @@ def ui(scr, rows):
                     text = "%s: %s" % ({"urg": "urgency", "diff": "difficulty %", "done": "done %", "date": "newest note date"}.get(k, k.replace("_", " ")), v)
                     for i in range(0, len(text), w - 1): put(y, 0, text[i:i + w - 1]); y += 1
             else:
-                check_map = {it["id"]: it for it in review_items(False)}
-                adr_map = {it["id"]: it for it in review_items(True)}
+                check_map = {it["id"]: it for it in check_reviews}
+                adr_map = {it["id"]: it for it in adr_reviews}
                 for i, r in enumerate(shown[top:top + body]):
                     in_check = r["ticket"] in check_map
                     in_adr = r["ticket"] in adr_map
@@ -7760,7 +7767,7 @@ def ui(scr, rows):
                                   Source=it.get("source") or it.get("model"), File=os.path.basename(str(it.get("path") or "")))
                     grid.row(values, max(1,(h-NBAR[0]-grid.y)//(min(len(records),first+capacity)-i)), i==cursor)
         elif name in ("Check", "ADRs"):
-            reviews = review_items(name == "ADRs")
+            reviews = adr_reviews if name == "ADRs" else check_reviews
             by_id = {r["ticket"]: r for r in rows}
             adr_extra_ = f" · {len(project_adrs(rows))} project ADRs (N new · v browse)" if name == "ADRs" else ""
             review_body = table_page(h - NBAR[0] - 7)
@@ -7935,7 +7942,7 @@ def ui(scr, rows):
                 waiting_review = None
                 if not qq:
                     if not stb["cur"]:
-                        waiting_review = next((it for it in review_items(False)
+                        waiting_review = next((it for it in check_reviews
                                                if it["who"] == b and it["res"] == "QUESTION"), None)
                     if waiting_review:
                         put(y, 2, f'{waiting_review["id"]} · F3 Check · Enter or a to answer', C["info"])
@@ -8117,14 +8124,13 @@ def ui(scr, rows):
                     mdl_cnt[m_name] += n_srv
             mdl_str = ", ".join(f"{m_}:{c_}" for m_, c_ in mdl_cnt.most_common(4)) or "none"
             blk_n = sum(1 for r_ in rows if r_.get("status") == "blocked" or r_.get("_waits") or r_.get("_bdep"))
-            attn_n = len(review_items()) + len(review_items(True)) + len(merge_reviews())
+            attn_n = len(check_reviews) + len(adr_reviews) + len(merge_review_items)
             sub_total = sum(1 for w_ in vis_w if qhelper.profile(OUT, w_, "default").get("subagents"))
             sub_active = sum(1 for w_ in vis_w if ws_all[w_]["cur"] and qhelper.profile(OUT, w_, "default").get("subagents"))
             st_raw = f" Working: {in_prog} | Queued: {queued_n} | Models: {mdl_str} | Providers: {in_prog}/{len(vis_w)} active | Subagents: {sub_active}/{sub_total} | Blocked: {blk_n} | Attention: {attn_n} "
             st_line = marquee(st_raw, max(10, w - 1)).ljust(w - 1)
             scr.addnstr(h - 1, 0, st_line, w - 1, C["status"] or curses.A_REVERSE)
         except curses.error: pass
-        if RELOAD[0]: RELOAD[0] = False; rows[:] = load()
         if KITTEN[0]: KITTEN[0] = False; kitten(scr); continue
         for worker in WORKERS:
             ticket = wstate(worker)["cur"]
@@ -8217,7 +8223,7 @@ def ui(scr, rows):
             REOPEN_INTERACTIVE[0] = None
             note = interactive_session_dialog(scr, w_re, ids_re, stop_active=False)
             continue
-        new = [d for d in review_items() if d["res"] == "QUESTION" and d["status"] != "NEEDS INPUT" and review_key(d) not in WARNED and review_key(d) not in muted_runs]
+        new = [d for d in check_reviews if d["res"] == "QUESTION" and d["status"] != "NEEDS INPUT" and review_key(d) not in WARNED and review_key(d) not in muted_runs]
         if new:
             manual = next((d for d in new if not d["auto"]), None)
             if manual:
@@ -8240,7 +8246,7 @@ def ui(scr, rows):
                     note = review_action(scr, manual, False, quick_choice=2 if choice == 1 else 0)
                     continue
                 if choice == 2:
-                    review_positions["Check"] = next((i for i, it in enumerate(review_items())
+                    review_positions["Check"] = next((i for i, it in enumerate(check_reviews)
                                                       if it["id"] == manual["id"]), 0)
                     tab = TABS.index("Check")
                     continue
@@ -8561,8 +8567,8 @@ def ui(scr, rows):
             elif k in (curses.KEY_UP, curses.KEY_DOWN): searching = False; cur += 1 if k == curses.KEY_DOWN else -1
         elif name == "Tickets" and k in (curses.KEY_ENTER, 10, 13) and shown and not DIRECT[0] and not raw:   # Enter: what to do with this ticket
             r_ = shown[cur]; n_ = len(marked)
-            check_map_ = {it["id"]: it for it in review_items(False)}
-            adr_map_ = {it["id"]: it for it in review_items(True)}
+            check_map_ = {it["id"]: it for it in check_reviews}
+            adr_map_ = {it["id"]: it for it in adr_reviews}
             check_targets_ = sorted(marked) if marked else [r_["ticket"]]
             in_check_ids_ = [t_ for t_ in check_targets_ if t_ in check_map_ or t_ in adr_map_]
             proj_adr_ids_ = [t_ for t_ in check_targets_ if (next((x.get("is_adr") or "" for x in rows if x["ticket"] == t_), "")).lower() == "yes"]
@@ -8932,7 +8938,7 @@ def ui(scr, rows):
                         else: desk_edit(ids[0], "work_mode", work_mode)
                     if target and not automatic and not pick_model(scr, target): target = None; note = "cancelled"
                     if target:
-                        pending_review_ids = {it["id"] for it in review_items(False)} | {it["id"] for it in review_items(True)}
+                        pending_review_ids = {it["id"] for it in check_reviews} | {it["id"] for it in adr_reviews}
                         for t_ in ids:
                             if t_ in pending_review_ids:
                                 setstate(t_, "review resolved")
