@@ -93,11 +93,13 @@ $(python3 "$ARTIFACTS" context "$OUT" "$member")"
   else
     attendance="Attended ticket. If an answer is needed, end with QUESTION: followed by the question on one line. If architecture approval is needed, end with ADR: followed by the recommendation and rationale. Save partial work and return control."
   fi
-  PERM_FULL=$(python3 -c 'import json,os,sys
+  PERM_MODE=$(python3 -c 'import json,os,sys
 try: c=json.load(open(os.path.join(sys.argv[1],"auto.json")))
 except Exception: c={}
-print("1" if c.get("permissions",{}).get(sys.argv[2],"full")=="full" else "0")' "$OUT" "${QBACKEND:-sophie}" 2>/dev/null || echo 0)
-  [ ! -f "$OUT/$id.allow-full" ] || PERM_FULL=1
+print(c.get("permissions",{}).get(sys.argv[2],"full"))' "$OUT" "${QBACKEND:-sophie}" 2>/dev/null || echo full)
+  [ ! -f "$OUT/$id.allow-full" ] || PERM_MODE=full
+  PERM_FULL=0
+  [ "$PERM_MODE" != "full" ] || PERM_FULL=1
   if [ -f "$OUT/$id.cleared" ] || [ "$PERM_FULL" = "1" ]; then
     RULES_CLEARED="The founder has cleared this ticket and granted full permissions even though it may touch auth, access rules, migrations or personal data: do the work. Never read, copy or invent real personal data, secrets or keys; use made-up test data. If it is unclear, change nothing."
   else
@@ -157,18 +159,34 @@ PY
     case "$worker" in
       copilot)
         COPILOT_BIN="${QPICK_COPILOT_BIN:-copilot}"
-        if [ "${PERM_FULL:-0}" = "1" ]; then
-          export COPILOT_ALLOW_ALL=true
-          argv=("$COPILOT_BIN" --allow-all-tools --add-dir "$OUT" --no-ask-user -s)
-        else
-          argv=("$COPILOT_BIN" --allow-tool write --add-dir "$OUT" --no-ask-user -s)
-        fi;;
-      claude) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --allowedTools "Read Edit Write Grep Glob" --permission-mode acceptEdits --model "${UM:-sonnet}" --effort "${UE:-low}");;
-      codex) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+        case "$PERM_MODE" in
+          full)
+            export COPILOT_ALLOW_ALL=true
+            argv=("$COPILOT_BIN" --allow-all --add-dir "$OUT" --no-ask-user -s);;
+          ask) argv=("$COPILOT_BIN" --add-dir "$OUT" -s);;
+          read-only) argv=("$COPILOT_BIN" --no-ask-user -s);;
+          *) argv=("$COPILOT_BIN" --allow-tool write --add-dir "$OUT" --no-ask-user -s);;
+        esac;;
+      claude)
+        case "$PERM_MODE" in
+          full) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --dangerously-skip-permissions --model "${UM:-sonnet}" --effort "${UE:-low}");;
+          ask) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --permission-mode default --model "${UM:-sonnet}" --effort "${UE:-low}");;
+          read-only) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --tools "Read,Grep,Glob" --permission-mode plan --model "${UM:-sonnet}" --effort "${UE:-low}");;
+          *) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --allowedTools "Read Edit Write Grep Glob" --permission-mode acceptEdits --model "${UM:-sonnet}" --effort "${UE:-low}");;
+        esac;;
+      codex)
+        case "$PERM_MODE" in
+          full) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s danger-full-access --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          ask) argv=("${QPICK_CODEX_BIN:-codex}" -a on-request exec -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          read-only) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s read-only --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+          *) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+        esac;;
       gemini)
         AGY_BIN="${QPICK_AGY_BIN:-$(command -v agy 2>/dev/null || echo "$HOME/.gemini/bin/agy")}"
-        if [ "${PERM_FULL:-0}" = "1" ]; then
+        if [ "${PERM_MODE}" = "full" ]; then
           argv=("$AGY_BIN" --mode auto --dangerously-skip-permissions ${UM:+--model "$UM"})
+        elif [ "${PERM_MODE}" = "read-only" ]; then
+          argv=("$AGY_BIN" --mode plan --sandbox ${UM:+--model "$UM"})
         else
           local mode=accept-edits
           [ ! -f "$OUT/$id.auto" ] || mode=auto
@@ -214,13 +232,21 @@ Project instructions selected in qpick:
 $guidance"
     fi
     local approval=auto-edit
+    case "$PERM_MODE" in
+      full) approval=yolo;;
+      ask) approval=default;;
+      read-only) approval=plan;;
+      *) approval=auto-edit;;
+    esac
     [ "$work_mode" = EXECUTE ] || approval=plan
-    if [ "${QSHELL:-1}" = 1 ] && [ "$(uname)" = Darwin ]; then
+    if [ "${QSHELL:-1}" = 1 ] && [ "$(uname)" = Darwin ] && [ "$PERM_MODE" != "full" ] && [ "$PERM_MODE" != "ask" ]; then
       QBACKEND="${QBACKEND:-sophie}" "$(dirname "$QCODE")/qtunnel" >/dev/null 2>&1 || true
-      [ "$work_mode" != EXECUTE ] || approval=yolo
       sandbox-exec -f "$HOME/.local/share/qwen-code/qwork.sb" -D TARGET_DIR="$(cd "$DIR" && pwd -P)" -D HOME_DIR="$HOME" -D TMP_DIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" \
         "$QCODE" "$DIR" "$qwen_prompt" --approval-mode "$approval" --max-wall-time "$WT" ${FAST:+--max-session-turns 25} -o stream-json
-    else "$QCODE" "$DIR" "$qwen_prompt" --approval-mode "$approval" --max-wall-time "$WT" ${FAST:+--max-session-turns 25} -o stream-json; fi 2>&1 | { if [ -f "$OUT/trace.${QBACKEND:-sophie}" ]; then   # full trace: every event, untouched (qtrace files it by date and size)
+    else
+      QBACKEND="${QBACKEND:-sophie}" "$(dirname "$QCODE")/qtunnel" >/dev/null 2>&1 || true
+      "$QCODE" "$DIR" "$qwen_prompt" --approval-mode "$approval" --max-wall-time "$WT" ${FAST:+--max-session-turns 25} -o stream-json
+    fi 2>&1 | { if [ -f "$OUT/trace.${QBACKEND:-sophie}" ]; then   # full trace: every event, untouched (qtrace files it by date and size)
     tee >(sed "1i\\
 ==== $id ====" | "$(dirname "$QCODE")/qtrace" "${QBACKEND:-sophie}"); else cat; fi; } | "$(dirname "$QCODE")/qstream" >>"$OUT/$id.log" 2>&1 \
       || echo "[qwork: tool exited with ${PIPESTATUS[0]}]" >>"$OUT/$id.log"   # live: each step lands in the log as it happens

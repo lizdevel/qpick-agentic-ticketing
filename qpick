@@ -635,7 +635,7 @@ def auto_save(c):
     os.replace(fp.name, os.path.join(OUT, "auto.json"))
 def config_menu(scr, c=None):
     c = auto_cfg() if c is None else c
-    names = ["sophie", "3060", "copilot", "claude", "gemini", "codex"]
+    names = list(WORKERS)
     while True:
         labels = ["✔ Done"]
         labels += ["%s permission: %s" % (b, c["permissions"].get(b, "full")) for b in names]
@@ -1421,38 +1421,54 @@ def machines_menu(scr):
     machines = current.setdefault("machines", {key: {k: v for k, v in item.items() if k not in ("tree", "branch")}
                                                for key, item in M.items()})
     keys = list(machines)
-    choice = pick_list(scr, "Local & remote model machines", ["Add machine", "Quick-add Ollama / OpenAI model (local or remote)", *[machines[key]["name"] for key in keys]])
+    choice = pick_list(scr, "Local & remote model machines", ["Add machine", "Quick-add agent / API provider (Ollama, Perplexity, Lumo, OpenRouter, custom)", *[machines[key]["name"] for key in keys]])
     if choice is None: return ""
     if choice == 1:
         from urllib.parse import urlsplit
-        endpoint = ask_line(scr, "Ollama / OpenAI API base URL (local or remote)", "http://127.0.0.1:11434/v1")
+        presets = [
+            ("Ollama (local or remote)", "http://127.0.0.1:11434/v1", "OLLAMA_API_KEY", "starcoder2", "ollama"),
+            ("Perplexity API", "https://api.perplexity.ai", "PERPLEXITY_API_KEY", "sonar-pro", "perplexity"),
+            ("Lumo API (Proton Lumo)", "https://lumo-api.proton.me/v1", "LUMO_API_KEY", "lumo-max", "lumo"),
+            ("LM Studio (local or remote)", "http://127.0.0.1:1234/v1", "LM_STUDIO_API_KEY", "local-model", "lmstudio"),
+            ("OpenRouter / Custom OpenAI-compatible API", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "qwen/qwen-2.5-coder-32b-instruct", ""),
+            ("Cancel", "", "", "", ""),
+        ]
+        pi = pick_list(scr, "Choose agent / API provider preset", [p[0] for p in presets])
+        if pi is None or pi == len(presets) - 1:
+            return ""
+        pname, def_ep, def_key_env, def_model, def_label = presets[pi]
+        endpoint = ask_line(scr, f"{pname} base URL", def_ep)
         if not endpoint: return ""
         address = urlsplit(endpoint)
         if address.scheme not in ("http", "https") or not address.hostname or address.username or address.password or address.query or address.fragment:
             return "Use an HTTP(S) base URL without credentials, query, or fragment"
         ep = endpoint.rstrip("/")
         found_models = []
-        for probe in (ep + "/models", f"{address.scheme}://{address.netloc}/api/tags"):
-            try:
-                data = json.load(urllib.request.urlopen(probe, timeout=3))
-                if isinstance(data.get("data"), list):
-                    found_models = [m.get("id") for m in data["data"] if m.get("id")]
-                elif isinstance(data.get("models"), list):
-                    found_models = [m.get("name") for m in data["models"] if m.get("name")]
-                if found_models:
-                    break
-            except Exception:
-                pass
+        if address.hostname in ("127.0.0.1", "localhost", "::1"):
+            for probe in (ep + "/models", f"{address.scheme}://{address.netloc}/api/tags"):
+                try:
+                    data = json.load(urllib.request.urlopen(probe, timeout=3))
+                    if isinstance(data.get("data"), list):
+                        found_models = [m.get("id") for m in data["data"] if m.get("id")]
+                    elif isinstance(data.get("models"), list):
+                        found_models = [m.get("name") for m in data["models"] if m.get("name")]
+                    if found_models:
+                        break
+                except Exception:
+                    pass
         if found_models:
             mi = pick_list(scr, f"Models at {ep}", found_models + ["Type a model ID...", "Cancel"])
             if mi is None or mi == len(found_models) + 1:
                 return ""
-            model_id = ask_line(scr, "Model ID (e.g. starcoder2, deepseek-coder-v2, qwen2.5-coder)", "starcoder2") if mi == len(found_models) else found_models[mi]
+            model_id = ask_line(scr, f"Model ID (e.g. {def_model})", def_model) if mi == len(found_models) else found_models[mi]
         else:
-            model_id = ask_line(scr, "Model ID (e.g. starcoder2, deepseek-coder-v2, codellama, qwen2.5-coder)", "starcoder2")
+            model_id = ask_line(scr, f"Model ID (e.g. {def_model})", def_model)
         if not model_id: return ""
-        label = ask_line(scr, "Display name", model_id.split(":")[0])
+        label = ask_line(scr, "Display name", def_label or model_id.split(":")[0])
         if not label: return ""
+        key_env = ask_line(scr, "API key environment variable name (optional)", def_key_env)
+        if key_env is None: return ""
+        key_env = key_env.strip()
         try:
             used_ports = {int(v.get("port", 8091)) for v in machines.values()}
             port = 8091
@@ -1462,6 +1478,19 @@ def machines_menu(scr):
             if slug in machines:
                 return "That machine name already exists"
             machine["endpoint"] = ep
+            if key_env:
+                machine["key_env"] = key_env
+            needs_key = (address.hostname not in ("127.0.0.1", "localhost", "::1")) or pi in (1, 2, 4)
+            if needs_key and not qcredentials.load(slug, key_env):
+                secret = masked_input(scr, f"{label} API key (saved in Keychain · Enter to skip if set via env)")
+                if secret and secret.strip():
+                    qcredentials.save(slug, secret.strip())
+            perm_opts = ["full (unattended commands and file access)", "ask (interactive tool approvals)", "edits (file edits, no shell tools)", "read-only"]
+            perm_i = pick_list(scr, f"{label} permission mode", perm_opts)
+            if perm_i is not None:
+                ac = auto_cfg()
+                ac["permissions"][slug] = ["full", "ask", "edits", "read-only"][perm_i]
+                auto_save(ac)
             machines[slug] = machine
             current["connect_qwen"] = True
             qproject.save(config)
@@ -2127,28 +2156,36 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False):
     if guidance: prompt += "\n\nProject instructions:\n" + guidance
     if unsandboxed:
         commands = {
-            "claude": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--permission-mode", "acceptEdits"],
+            "claude": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--dangerously-skip-permissions"],
             "codex": [cli_bin("codex"), "-s", "danger-full-access", "-a", "never"],
-            "copilot": [cli_bin("copilot"), "--allow-all-tools", "-i"],
-            "gemini": [cli_bin("gemini"), "--mode", "auto", "-i"],
+            "copilot": [cli_bin("copilot"), "--allow-all"],
+            "gemini": [cli_bin("gemini"), "--mode", "auto"],
         }
     else:
         commands = {
             "claude": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude")],
             "codex": [cli_bin("codex"), "-s", "workspace-write", "-a", "on-request"],
-            "copilot": [cli_bin("copilot"), "-i"],
-            "gemini": [cli_bin("gemini"), "--sandbox", "-i"],
+            "copilot": [cli_bin("copilot")],
+            "gemini": [cli_bin("gemini"), "--sandbox"],
         }
     argv = commands.get(worker)
     if worker in M:
-        argv = ["env", "QBACKEND=" + worker, os.path.join(BIN, "qcode"), root, "-i"]
+        perm = "full" if unsandboxed else permissions_for(worker)
+        approval = {"full": "yolo", "ask": "default", "edits": "auto-edit", "read-only": "plan"}.get(perm, "yolo")
+        argv = ["env", "QBACKEND=" + worker, os.path.join(BIN, "qcode"), root, "--approval-mode", approval, "-i"]
     elif worker == "claude" and settings["instructions"] != "native":
         argv += ["--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"]
     elif worker == "codex" and not settings["agents"]:
         argv += ["-c", "project_doc_max_bytes=0"]
     if model != "default" and worker in ("claude", "codex", "gemini"):
         argv += ["--model", model]
-    FG.append((["sh", "-c", 'cd "$1" && shift && exec "$@"', "qpick", root, *argv, prompt],
+    if worker == "gemini":
+        argv += ["-i=" + prompt]
+    elif worker == "copilot":
+        argv += ["-i", prompt]
+    else:
+        argv += [prompt]
+    FG.append((["sh", "-c", 'cd "$1" && shift && exec "$@"', "qpick", root, *argv],
                f"Interactive{' (unsandboxed)' if unsandboxed else ''} {worker} · {', '.join(ids)}"))
     return f"Opening {worker}" + (" (unsandboxed)" if unsandboxed else "")
 
@@ -5899,21 +5936,57 @@ def draw_log_preview(scr, ticket):
         pass
 
 def extract_log_commands(log_path):
-    """Extract suggested shell commands from fenced ```bash/sh/zsh/shell blocks in a ticket log."""
+    """Extract suggested shell commands from agent logs (fenced blocks, prompts, or COMMAND:/RUN: lines)."""
     try:
         text = open(log_path, errors="replace").read()
     except OSError:
         return []
-    blocks = re.findall(r"```(?:bash|sh|zsh|shell)\s*\n(.*?)```", text, re.S | re.I)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+    shell_verbs = (
+        "brew", "sudo", "apt", "apt-get", "dnf", "pacman", "pip", "pip3", "uv",
+        "npm", "npx", "yarn", "pnpm", "cargo", "go", "git", "curl", "wget",
+        "chmod", "chown", "mkdir", "cp", "mv", "rm", "ln", "export", "python",
+        "python3", "node", "docker", "kubectl", "gh", "make", "cmake", "winget",
+        "choco", "scoop", "open", "systemctl", "launchctl", "bash", "sh", "zsh",
+        "sed", "awk", "cat", "echo", "touch", "tar", "unzip",
+    )
+    verb_re = re.compile(r"^(?:[$%]\s+|(?:" + "|".join(shell_verbs) + r")(?:\s|$))")
     out = []
     seen = set()
-    for blk in blocks:
-        lines = [ln.strip() for ln in blk.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-        if lines:
-            cmd = " && ".join(lines)
-            if cmd not in seen:
-                seen.add(cmd)
-                out.append(cmd)
+
+    def _add(cmd):
+        cmd = cmd.strip()
+        if cmd and cmd not in seen:
+            seen.add(cmd)
+            out.append(cmd)
+
+    def _parse_lines(raw_blk, require_verb=False):
+        joined = re.sub(r"[ \t]*\\\s*\n\s*", " ", raw_blk)
+        lines = []
+        for raw_ln in joined.splitlines():
+            ln = raw_ln.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            if require_verb and not lines and not verb_re.match(ln):
+                return ""
+            if ln.startswith("$ ") or ln.startswith("% "):
+                ln = ln[2:].strip()
+            if ln:
+                lines.append(ln)
+        return " && ".join(lines)
+
+    for m in re.finditer(r"```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)```", text, re.S):
+        tag, blk = (m.group(1) or "").lower(), m.group(2)
+        if tag in ("bash", "sh", "zsh", "shell", "console", "terminal", "cmd", "powershell", "ps1"):
+            _add(_parse_lines(blk, require_verb=False))
+        elif tag == "":
+            _add(_parse_lines(blk, require_verb=True))
+
+    for m in re.finditer(r"^(?:COMMAND|RUN):\s*(.+)$", text, re.M):
+        cmd = m.group(1).strip()
+        if cmd.startswith("$ ") or cmd.startswith("% "):
+            cmd = cmd[2:].strip()
+        _add(cmd)
     return out
 
 def review_action(scr, item, adr, quick_choice=None):
@@ -5987,8 +6060,15 @@ def review_action(scr, item, adr, quick_choice=None):
                     af.write(f"User ran host command: {cmd_to_run}\n")
             except OSError:
                 pass
-            FG.append((["sh", "-c", 'cd "$1" && echo "$ $2" && eval "$2"; rc=$?; echo ""; echo "Command exited with $rc."',
-                        "qpick", DIR, cmd_to_run], f"Running command for {ticket} (interactive)"))
+            sh_cmd = (
+                'cd "$1" && echo "$ $2" && eval "$2"; rc=$?; echo ""; '
+                'echo "Command exited with $rc."; '
+                'if [ "$rc" -ne 0 ]; then '
+                '  echo "Returning to interactive prompt so you can fix or retry (type exit when done)."; '
+                '  "${SHELL:-/bin/sh}" -i; '
+                'fi; exit $rc'
+            )
+            FG.append((["sh", "-c", sh_cmd, "qpick", DIR, cmd_to_run], f"Running command for {ticket} (interactive)"))
             if follow:
                 interactive_ticket(scr, item["who"], [ticket], unsandboxed=True)
                 return f"Running command then carrying on with {item['who']}"
@@ -6741,11 +6821,24 @@ def ui(scr, rows):
                     text = "%s: %s" % ({"urg": "urgency", "diff": "difficulty %", "done": "done %", "date": "newest note date"}.get(k, k.replace("_", " ")), v)
                     for i in range(0, len(text), w - 1): put(y, 0, text[i:i + w - 1]); y += 1
             else:
+                check_map = {it["id"]: it for it in review_items(False)}
+                adr_map = {it["id"]: it for it in review_items(True)}
                 for i, r in enumerate(shown[top:top + body]):
-                    values = dict(ticket_values(r), Result=result(r["ticket"]))
+                    in_check = r["ticket"] in check_map
+                    in_adr = r["ticket"] in adr_map
+                    res_text = "CHECK" if in_check else ("ADR" if in_adr else result(r["ticket"]))
+                    values = dict(ticket_values(r), Result=res_text)
                     limit = (h - NBAR[0] - grid.y) // max(1, min(body, len(shown)-top) - i)
-                    y = grid.row(values, 1 if compact_rows else max(1, limit), top + i == cur, marked=r["ticket"] in marked)
+                    row_attr = (C["tab_attn"] or C["bgorange"] or C["warn"]) | curses.A_BOLD if (in_check or in_adr) else 0
+                    y = grid.row(values, 1 if compact_rows else max(1, limit), top + i == cur, attr=row_attr, marked=r["ticket"] in marked)
                     cells(scr, y, r, w, grid, HOFF[0])
+                    if (in_check or in_adr) and top + i != cur and "Result" in grid.positions:
+                        rx_start = max(0, grid.positions["Result"] - HOFF[0])
+                        rx_end = min(w - 1, grid.positions["Result"] + grid.cols["Result"] - HOFF[0])
+                        chk_bg = C["tab_attn"] or C["bgorange"]
+                        if rx_start < rx_end and chk_bg:
+                            try: scr.chgat(y, rx_start, rx_end - rx_start, chk_bg | curses.A_BOLD)
+                            except curses.error: pass
         elif name == "Control":
             sources = WORKERS + ["desk"]
             control_columns = not FILT[0] and len(sources) > 1 and w >= len(sources) * 30 + len(sources) - 1 and h >= 19
@@ -7389,7 +7482,12 @@ def ui(scr, rows):
                 if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
                     color = reset = dim = ""
                 print("\n  %s%s %s%s" % (color, icon, status, reset))
-                input("%s  Press Enter to return to QPick...%s " % (dim, reset))
+                if rc != 0:
+                    ans = input("%s  Press 's' for an interactive shell here, or Enter to return to QPick...%s " % (dim, reset)).strip().lower()
+                    if ans == "s":
+                        subprocess.call([os.environ.get("SHELL") or "/bin/sh", "-i"], cwd=DIR)
+                else:
+                    input("%s  Press Enter to return to QPick...%s " % (dim, reset))
             curses.raw(); curses.noecho(); scr.clear(); scr.refresh()
         new = [d for d in review_items() if d["res"] == "QUESTION" and d["status"] != "NEEDS INPUT" and review_key(d) not in WARNED and review_key(d) not in muted_runs]
         if new:
@@ -7689,6 +7787,33 @@ def ui(scr, rows):
             elif k in (curses.KEY_UP, curses.KEY_DOWN): searching = False; cur += 1 if k == curses.KEY_DOWN else -1
         elif name == "Tickets" and k in (curses.KEY_ENTER, 10, 13) and shown and not DIRECT[0] and not raw:   # Enter: what to do with this ticket
             r_ = shown[cur]; n_ = len(marked)
+            check_map_ = {it["id"]: it for it in review_items(False)}
+            adr_map_ = {it["id"]: it for it in review_items(True)}
+            check_targets_ = sorted(marked) if marked else [r_["ticket"]]
+            in_check_ids_ = [t_ for t_ in check_targets_ if t_ in check_map_ or t_ in adr_map_]
+            from_check_ids_ = []
+            if in_check_ids_:
+                first_id_ = in_check_ids_[0]
+                is_adr_item_ = first_id_ in adr_map_ and first_id_ not in check_map_
+                chk_item_ = adr_map_[first_id_] if is_adr_item_ else check_map_[first_id_]
+                kind_lbl_ = "ADR" if is_adr_item_ else "CHECK"
+                warn_pick_ = pick_list(
+                    scr,
+                    "⚠ %s is currently in %s" % (", ".join(in_check_ids_), kind_lbl_),
+                    [
+                        "Open %s review dialog instead (Recommended)" % kind_lbl_,
+                        "Proceed to Ticket desk dialog (removes from %s if action taken)" % kind_lbl_,
+                        "Cancel",
+                    ],
+                    message="Status: %s · %s" % (chk_item_.get("status", "PENDING"), chk_item_.get("message", "")),
+                )
+                if warn_pick_ == 0:
+                    note = review_action(scr, chk_item_, is_adr_item_)
+                    continue
+                if warn_pick_ is None or warn_pick_ == 2:
+                    note = "cancelled"
+                    continue
+                from_check_ids_ = in_check_ids_
             if n_:
                 who_ = "%d tickets selected · choose an action" % n_
             else:
@@ -7699,8 +7824,11 @@ def ui(scr, rows):
             opts_ = ticket_menu_options(r_, r_["ticket"] in marked, n_)
             i_ = pick_list(scr, who_, [o[0] for o in opts_])
             if i_ is not None:
-                if opts_[i_][1] == -2: marked.clear()
-                elif opts_[i_][1] == -4:
+                act_ = opts_[i_][1]
+                readonly_acts_ = {9, 22, 32, -2, -10, -12}
+                resolved_chk_ = False
+                if act_ == -2: marked.clear()
+                elif act_ == -4:
                     np_ = pick_list(scr, "Split %s into how many parts?" % r_["ticket"], ["2", "3", "4", "5"])
                     if np_ is not None:
                         made_ = []
@@ -7712,7 +7840,8 @@ def ui(scr, rows):
                             desk_flag(r_["ticket"], "hidden", True); desk_edit(r_["ticket"], "status", "split"); rows[:] = load()
                             for t_ in made_: ticket_editor(scr, rows, t_)   # change each part as you like
                             rows[:] = load(); note = "%s split into %s (the original is hidden)" % (r_["ticket"], " ".join(made_))
-                elif opts_[i_][1] == -7:
+                            resolved_chk_ = True
+                elif act_ == -7:
                     grp_ = [x for x in rows if x["ticket"] in marked and x["ticket"] != r_["ticket"]]
                     if not grp_:   # nothing selected: choose one other ticket from a searchable list
                         op_ = [x for x in rows if not x["_closed"] and x["ticket"] != r_["ticket"] and not x.get("_hidden")]
@@ -7725,15 +7854,16 @@ def ui(scr, rows):
                                       priority=best_, refinement_note="merged from " + " ".join(x["ticket"] for x in all_))
                         for x in all_: desk_flag(x["ticket"], "hidden", True); desk_edit(x["ticket"], "status", "merged into " + t_)
                         marked.clear(); rows[:] = load(); ticket_editor(scr, rows, t_); rows[:] = load(); note = "merged into %s (originals hidden; H shows them)" % t_
+                        resolved_chk_ = True
                     else: note = "not merged"
-                elif opts_[i_][1] == -5: desk_flag(r_["ticket"], "hidden", not r_.get("_hidden")); rows[:] = load(); note = "%s %s (H shows hidden tickets)" % (r_["ticket"], "shown" if r_.get("_hidden") else "hidden")
-                elif opts_[i_][1] == -6:
+                elif act_ == -5: desk_flag(r_["ticket"], "hidden", not r_.get("_hidden")); rows[:] = load(); note = "%s %s (H shows hidden tickets)" % (r_["ticket"], "shown" if r_.get("_hidden") else "hidden"); resolved_chk_ = True
+                elif act_ == -6:
                     if big_warning(scr, ["DELETE %s from the desk:  %s" % (r_["ticket"], (r_.get("title") or "")[:70]), "",
                                          "It leaves every list on this desk. The register CSV files in the repo are not changed,",
                                          "and it can be brought back: Control, type  undelete %s" % r_["ticket"]], "delete"):
-                        desk_flag(r_["ticket"], "deleted", True); rows[:] = load(); note = "deleted %s (undelete %s on Control brings it back)" % (r_["ticket"], r_["ticket"])
+                        desk_flag(r_["ticket"], "deleted", True); rows[:] = load(); note = "deleted %s (undelete %s on Control brings it back)" % (r_["ticket"], r_["ticket"]); resolved_chk_ = True
                     else: note = "not deleted"
-                elif opts_[i_][1] == -8:
+                elif act_ == -8:
                     mode_i = pick_list(scr, "Interactive session mode", [
                         "Unsandboxed (allows installs, brew, commands)",
                         "Sandboxed (worktree only)",
@@ -7744,36 +7874,48 @@ def ui(scr, rows):
                         note = "cancelled"
                     elif mode_i == 2:
                         note = interactive_ticket(scr, "shell", [r_["ticket"]], unsandboxed=True)
+                        resolved_chk_ = True
                     else:
                         worker = pick_worker(scr, "Open an interactive session with which worker?", both=False)
-                        note = interactive_ticket(scr, worker, [r_["ticket"]], unsandboxed=(mode_i == 0)) if worker else "cancelled"
-                elif opts_[i_][1] == -12:
+                        if worker:
+                            note = interactive_ticket(scr, worker, [r_["ticket"]], unsandboxed=(mode_i == 0))
+                            resolved_chk_ = True
+                        else:
+                            note = "cancelled"
+                elif act_ == -12:
                     log_file = os.path.join(OUT, r_["ticket"] + ".log")
                     FG.append((["sh", "-c", 'touch "$1" && echo "=== Live log for $2 (Ctrl-C returns to QPick) ===" && tail -n 100 -f "$1"',
                                 "qpick", log_file, r_["ticket"]], f"{r_['ticket']}: live log (Ctrl-C returns to QPick)"))
                     note = f"following live log for {r_['ticket']}"
-                elif opts_[i_][1] == -9:
+                elif act_ == -9:
                     worker = pick_worker(scr, "Send to CHECK using which worker?", both=False)
                     reason = ask_line(scr, "Reason for CHECK (USER)", "User requested review") if worker else None
                     note = send_ticket_to_check(r_["ticket"], worker, reason) if worker and reason else "cancelled"
-                elif opts_[i_][1] == -10:
+                elif act_ == -10:
                     note = open_worktree_menu(scr, r_["ticket"])
-                elif opts_[i_][1] == -11:
+                elif act_ == -11:
                     new_status = "open" if r_.get("_closed") else "done"
                     targets = sorted(marked) if marked else [r_["ticket"]]
                     for t_ in targets:
                         desk_edit(t_, "status", new_status)
                     rows[:] = load()
                     note = "%s marked %s" % (targets[0] if len(targets) == 1 else "%d tickets" % len(targets), new_status.upper())
-                elif opts_[i_][1] == -3:
+                    resolved_chk_ = True
+                elif act_ == -3:
                     uf_ = os.path.join(OUT, "urgent")
                     try: us_ = set(open(uf_).read().split())
                     except OSError: us_ = set()
                     for t_ in (marked or {r_["ticket"]}): (us_.discard if r_.get("priority") == "P0" else us_.add)(t_)
                     open(uf_, "w").write("\n".join(sorted(us_)) + "\n"); rows[:] = load(); note = "urgent tickets: %d" % len(us_)
+                    resolved_chk_ = True
                 else:
-                    if opts_[i_][1] == 10: DIRECT[0] = True
-                    PEND.append(opts_[i_][1])
+                    if act_ == 10: DIRECT[0] = True
+                    elif act_ not in readonly_acts_ and act_ != ord("N"):
+                        resolved_chk_ = True
+                    PEND.append(act_)
+                if resolved_chk_ and from_check_ids_:
+                    for t_ in from_check_ids_:
+                        setstate(t_, "review resolved")
             continue
         elif name == "Tickets" and k == ord("f") and not searching:   # find and filter, as a dialog
             while True:
@@ -7976,6 +8118,11 @@ def ui(scr, rows):
                         if work_mode is None: target = None
                         else: desk_edit(ids[0], "work_mode", work_mode)
                     if target and not automatic and not pick_model(scr, target): target = None; note = "cancelled"
+                    if target:
+                        pending_review_ids = {it["id"] for it in review_items(False)} | {it["id"] for it in review_items(True)}
+                        for t_ in ids:
+                            if t_ in pending_review_ids:
+                                setstate(t_, "review resolved")
                     if target in WORKERS and qhelper.profile(OUT, target, helper_model(target))["mode"] == "interactive":
                         for ticket in ids:
                             if extra.strip(): set_note(ticket, extra)

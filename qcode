@@ -12,12 +12,12 @@ if [ -n "${QPICK_MACHINES:-}" ]; then
 import json, os, sys
 item = json.loads(os.environ["QPICK_MACHINES"]).get(sys.argv[1])
 if not item: sys.exit("No qpick machine named " + sys.argv[1])
-print(item["port"], item["remote_port"], item["ssh"] or "-", item.get("model", "qwen4-35b-a3b"), item.get("endpoint") or "-")
+print(item["port"], item["remote_port"], item["ssh"] or "-", item.get("model", "qwen4-35b-a3b"), item.get("endpoint") or "-", item.get("key_env") or "-")
 MACHINE
   )
-  read -r PORT REMOTE_PORT HOSTSSH MODEL ENDPOINT <<<"$machine"
+  read -r PORT REMOTE_PORT HOSTSSH MODEL ENDPOINT KEY_ENV <<<"$machine"
 else
-  REMOTE_PORT=8091; MODEL=qwen4-35b-a3b; ENDPOINT=-
+  REMOTE_PORT=8091; MODEL=qwen4-35b-a3b; ENDPOINT=-; KEY_ENV=-
   case "${QBACKEND:-sophie}" in
     sophie) PORT=8091; HOSTSSH=${QPICK_SOPHIE_HOST:-qwen-sophie};;
     3060) PORT=8093; HOSTSSH=${QPICK_3060_HOST:-qwen-3060};;
@@ -44,7 +44,21 @@ json.dump(d, open(sys.argv[1], "w"))
 PY
 export QWEN_CODE_SYSTEM_SETTINGS_PATH="$QS"; ( sleep 30; rm -f "$QS" ) >/dev/null 2>&1 &
 [ "$ENDPOINT" != - ] || ENDPOINT="http://127.0.0.1:$PORT/v1"
-export OPENAI_BASE_URL="$ENDPOINT" OPENAI_API_KEY=local OPENAI_MODEL="$MODEL"
+API_KEY=$(python3 - "${QBACKEND:-sophie}" "$KEY_ENV" "$(cd "$(dirname "$0")" && pwd)" <<'KEYPY'
+import os, sys
+slug, key_env, bindir = sys.argv[1], "" if sys.argv[2] == "-" else sys.argv[2], sys.argv[3]
+sys.path.insert(0, bindir)
+val = ""
+try:
+    import qcredentials
+    val = qcredentials.load(slug, key_env)
+except Exception:
+    if key_env:
+        val = os.environ.get(key_env, "")
+print(val or "local")
+KEYPY
+)
+export OPENAI_BASE_URL="$ENDPOINT" OPENAI_API_KEY="$API_KEY" OPENAI_MODEL="$MODEL"
 echo "qcode: working in $PWD on ${QBACKEND:-sophie}"
 QWEN_BIN="${QPICK_QWEN_BIN:-$HOME/.local/share/qwen-code/node_modules/.bin/qwen}"
 if [ ! -x "$QWEN_BIN" ]; then QWEN_BIN=$(command -v qwen) || { echo "Install Qwen Code or set QPICK_QWEN_BIN" >&2; exit 1; }; fi

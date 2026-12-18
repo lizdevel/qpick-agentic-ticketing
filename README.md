@@ -2,9 +2,27 @@
 
 By **Elizabeth Cholmondeley** ([liz@liz.dev](mailto:liz@liz.dev))
 
-A local terminal control desk for Git projects and agentic coding workflows. Manage tickets, dispatch work across cloud agents (`claude`, `codex`, `gemini`, `copilot`) and any local or remote Ollama / OpenAI-compatible coding model (`starcoder2`, `deepseek-coder-v2`, `codellama`, `qwen`, etc.) or SSH host, isolate every worker in its own Git worktree, watch quotas and API spend, and review results before anything lands on your main branch.
+A local terminal control desk for Git projects and agentic coding workflows. Manage tickets, dispatch work across cloud agents (`claude`, `codex`, `gemini`, `copilot`), Perplexity, Proton Lumo, and any local or remote Ollama / OpenAI-compatible coding model (`starcoder2`, `deepseek-coder-v2`, `codellama`, `qwen`, etc.) or SSH host, isolate every worker in its own Git worktree, watch quotas and API spend, and review results before anything lands on your main branch.
 
 Runs on **macOS**, **Linux**, and **Windows**.
+
+---
+
+## Screenshots
+
+All screenshots below were captured using synthetic demo data.
+
+### Ticket Desk (Obsidian theme)
+![Ticket Desk - Obsidian Theme](docs/screenshots/tickets-obsidian.svg)
+
+### Ticket Desk (Transgender Blahaj theme)
+![Ticket Desk - Transgender Blahaj Theme](docs/screenshots/tickets-blahaj.svg)
+
+### Progress & Queues (Transgender Blahaj theme)
+![Progress & Queues - Transgender Blahaj Theme](docs/screenshots/progress-blahaj.svg)
+
+### Ticket Action Dialog
+![Ticket Action Dialog](docs/screenshots/ticket-menu-obsidian.svg)
 
 ---
 
@@ -51,7 +69,7 @@ Runs on **macOS**, **Linux**, and **Windows**.
 
 - **Python 3.10+**
 - **Git**
-- **Optional agent CLIs** (install whichever workers you want to use): `claude`, `codex`, `gemini` / `agy`, `copilot`, or local OpenAI-compatible / `qwen` servers over SSH.
+- **Optional agent CLIs & API providers** (install or add whichever workers you want to use): `claude`, `codex`, `gemini` / `agy`, `copilot`, Perplexity API, Proton Lumo (`lumo` / API), or any local or remote Ollama / OpenAI-compatible model server.
 
 ### macOS
 
