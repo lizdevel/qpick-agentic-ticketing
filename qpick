@@ -23,7 +23,7 @@ fit easy/medium/hard/pro | sec YES (BLOCKS.md), part, maybe (wording), - |
 waits on = open tickets it names as blockers, "blk" = its block waits, "free" |
 done % | date of newest note | result. Filter words: isfree isblocked isblk YES maybe.
 Env: TICKETS=<glob>, OUT=<results folder, default ~/qwork-out>."""
-import collections, csv, glob, json, os, re, shutil, subprocess, sys, textwrap, threading, time, urllib.request, urllib.error
+import collections, csv, glob, json, os, re, shutil, signal, subprocess, sys, textwrap, threading, time, urllib.request, urllib.error
 try:
     import curses
 except ImportError:
@@ -7537,6 +7537,7 @@ def ui(scr, rows):
         while FG:
             item = FG.pop(0); argv, why = list(item[0]), item[1]
             is_less = bool(argv and argv[0] == "less")
+            is_live_log = "live log" in why.lower()
             if is_less:
                 argv = ["less", "-P", "Press Q to go back to QPick  (line %lt/%L)"] + argv[1:]
                 why = why.replace("(q comes back)", "(Press Q to go back to QPick)")
@@ -7546,14 +7547,21 @@ def ui(scr, rows):
                 subprocess.run(["stty", "sane"], check=False)
             print("\n" + why + "\n$ " + " ".join(argv))
             meta = item[2] if (len(item) > 2 and isinstance(item[2], dict)) else None
-            if len(item) > 2 and isinstance(item[2], str):   # record the session so it shows on that machine's tab afterwards
-                rec = os.path.join(OUT, "session.%s.txt" % item[2]); rc = subprocess.call(["script", "-q", rec] + argv)
-                try: txt = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", open(rec, errors="replace").read())
-                except OSError: txt = ""
-                say("---- session: %s ----" % " ".join(argv[-1:])[:80], item[2]); say("\n".join(txt.splitlines()[-200:]), item[2])
-            else: rc = subprocess.call(argv)
+            prev_sigint = signal.signal(signal.SIGINT, lambda *_: None)
+            try:
+                if len(item) > 2 and isinstance(item[2], str):   # record the session so it shows on that machine's tab afterwards
+                    rec = os.path.join(OUT, "session.%s.txt" % item[2]); rc = subprocess.call(["script", "-q", rec] + argv)
+                    try: txt = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", open(rec, errors="replace").read())
+                    except OSError: txt = ""
+                    say("---- session: %s ----" % " ".join(argv[-1:])[:80], item[2]); say("\n".join(txt.splitlines()[-200:]), item[2])
+                else:
+                    rc = subprocess.call(argv)
+            except KeyboardInterrupt:
+                rc = 130
+            finally:
+                signal.signal(signal.SIGINT, prev_sigint)
             say("$ %s  (exit %d)" % (" ".join(argv), rc))
-            if rc != 0 and meta and meta.get("on_fail_worker") and meta.get("on_fail_ticket"):
+            if rc != 0 and not is_live_log and meta and meta.get("on_fail_worker") and meta.get("on_fail_ticket"):
                 t_fail = meta["on_fail_ticket"]
                 w_fail = meta["on_fail_worker"]
                 try:
@@ -7564,7 +7572,7 @@ def ui(scr, rows):
                 print(f"\n  ✗ Command exited with status {rc} — returning to {w_fail} interactive session...")
                 if not meta.get("already_follows"):
                     interactive_ticket(scr, w_fail, [t_fail], unsandboxed=True)
-            elif not (is_less and rc == 0):
+            elif not (is_less and rc == 0) and not (is_live_log and rc in (0, 130, -2)):
                 status = "Command finished" if rc == 0 else "Command exited with status %d" % rc
                 icon = "✓" if rc == 0 else "✗"
                 color = "\033[32m" if rc == 0 else "\033[31m"
@@ -7573,12 +7581,15 @@ def ui(scr, rows):
                 if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
                     color = reset = dim = ""
                 print("\n  %s%s %s%s" % (color, icon, status, reset))
-                if meta and meta.get("interactive_worker") and meta.get("interactive_ids"):
-                    ans = input("%s  Press 'm' to change model / permissions & re-enter session, or Enter to return to QPick...%s " % (dim, reset)).strip().lower()
-                    if ans == "m":
-                        REOPEN_INTERACTIVE[0] = (meta["interactive_worker"], meta["interactive_ids"])
-                else:
-                    input("%s  Press Enter to return to QPick...%s " % (dim, reset))
+                try:
+                    if meta and meta.get("interactive_worker") and meta.get("interactive_ids"):
+                        ans = input("%s  Press 'm' to change model / permissions & re-enter session, or Enter to return to QPick...%s " % (dim, reset)).strip().lower()
+                        if ans == "m":
+                            REOPEN_INTERACTIVE[0] = (meta["interactive_worker"], meta["interactive_ids"])
+                    else:
+                        input("%s  Press Enter to return to QPick...%s " % (dim, reset))
+                except (KeyboardInterrupt, EOFError):
+                    pass
             curses.raw(); curses.noecho(); scr.clear(); scr.refresh()
         if REOPEN_INTERACTIVE[0]:
             w_re, ids_re = REOPEN_INTERACTIVE[0]
