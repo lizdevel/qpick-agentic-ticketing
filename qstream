@@ -143,8 +143,14 @@ def handle_agy(t, e):
         flush_text(t, force=True)
         res = e.get("result") or {}
         resp = (res.get("response") or "").strip()
-        if resp and resp not in "\n".join(PRINTED_TEXT):
+        if resp and not PRINTED_TEXT:
             print_text(t, resp)
+        elif resp:
+            printed_norm = "\n".join(PRINTED_TEXT)
+            for ln in resp.splitlines():
+                s = ln.strip()
+                if s.startswith(MARKERS) and s not in printed_norm:
+                    print(s, flush=True)
         if res.get("error"):
             print(f"{t}  ERROR: {res['error']}", flush=True)
         print(
