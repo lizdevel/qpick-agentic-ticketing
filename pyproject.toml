@@ -9,7 +9,7 @@ description = "QPick Agentic Ticketing - local terminal control desk for Git pro
 readme = "README.md"
 license = {text = "MIT"}
 authors = [
-    {name = "Elizabeth Cholmondeley", email = "liz@liz.dev"},
+    {name = "Elizabeth Cholmondeley Mullen", email = "liz@liz.dev"},
 ]
 requires-python = ">=3.10"
 dependencies = [

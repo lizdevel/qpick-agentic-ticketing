@@ -37,10 +37,10 @@ def save_temp_caps(out, data):
             pass
         raise
 
-def set_temp_cap(out, worker, new_cap, old_cap, window="weekly"):
+def set_temp_cap(out, grp, new_cap, old_cap, window="weekly"):
     data = read_temp_caps(out)
     clamped = max(1, min(100, int(new_cap)))
-    data[worker] = {
+    data[grp] = {
         "temp_cap": clamped,
         "old_cap": int(old_cap),
         "window": window,
@@ -49,10 +49,10 @@ def set_temp_cap(out, worker, new_cap, old_cap, window="weekly"):
     save_temp_caps(out, data)
     return clamped
 
-def clear_temp_cap(out, worker):
+def clear_temp_cap(out, grp):
     data = read_temp_caps(out)
-    if worker in data:
-        del data[worker]
+    if grp in data:
+        del data[grp]
         save_temp_caps(out, data)
 
 def group(worker, model):
@@ -94,8 +94,9 @@ def check(out, worker, model, config=None, usage=None):
     settings = config.get("usage_limits", {})
     worker_settings = settings.get(worker, {})
     model_settings = worker_settings.get("models", {}).get(model, {})
-    observed = usage.get(group(worker, model), {})
-    ov = read_temp_caps(out).get(worker)
+    grp = group(worker, model)
+    observed = usage.get(grp, {})
+    ov = read_temp_caps(out).get(grp)
     now = time.time()
     for window, data in observed.items():
         if window == "5h" and worker == "claude" and config.get("claude_plan", "ultra") == "ultra":
@@ -109,7 +110,7 @@ def check(out, worker, model, config=None, usage=None):
             continue
         if used >= 100:
             if ov:
-                clear_temp_cap(out, worker)
+                clear_temp_cap(out, grp)
             return "%s %s at 100%% · waits for reset" % (worker, window), True
         base_cap = min(worker_settings.get("cap", 90), model_settings.get("cap", 90))
         effective_cap = max(base_cap, ov["temp_cap"]) if (ov and isinstance(ov.get("temp_cap"), (int, float))) else base_cap
@@ -127,8 +128,9 @@ def soft_cap_info(out, worker, model="default", config=None, usage=None):
     settings = config.get("usage_limits", {})
     worker_settings = settings.get(worker, {})
     model_settings = worker_settings.get("models", {}).get(model, {})
-    observed = usage.get(group(worker, model), {})
-    ov = read_temp_caps(out).get(worker)
+    grp = group(worker, model)
+    observed = usage.get(grp, {})
+    ov = read_temp_caps(out).get(grp)
     soft = None
     for window, data in observed.items():
         if window == "5h" and worker == "claude" and config.get("claude_plan", "ultra") == "ultra":
@@ -142,13 +144,14 @@ def soft_cap_info(out, worker, model="default", config=None, usage=None):
             continue
         if used >= 100:
             if ov:
-                clear_temp_cap(out, worker)
+                clear_temp_cap(out, grp)
             return None
         base_cap = min(worker_settings.get("cap", 90), model_settings.get("cap", 90))
         effective_cap = max(base_cap, ov["temp_cap"]) if (ov and isinstance(ov.get("temp_cap"), (int, float))) else base_cap
         if used >= effective_cap and max(worker_settings.get("override_until", 0), model_settings.get("override_until", 0)) <= now and soft is None:
             soft = {
                 "worker": worker,
+                "group": grp,
                 "window": window,
                 "used": float(used),
                 "cap": int(effective_cap),

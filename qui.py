@@ -5,7 +5,7 @@ import shlex
 import shutil
 import subprocess
 
-AUTHOR = "Elizabeth Cholmondeley"
+AUTHOR = "Elizabeth Cholmondeley Mullen"
 EMAIL = "liz@liz.dev"
 VERSION = "1.01"
 LOGO = r"""

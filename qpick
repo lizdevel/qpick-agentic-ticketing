@@ -703,6 +703,27 @@ def copy_to_clipboard(text):
         return True
     return False
 
+def paste_from_clipboard():
+    try:
+        if sys.platform == "darwin":
+            return subprocess.run(["pbpaste"], capture_output=True, text=True, check=False).stdout or ""
+        if sys.platform == "win32":
+            return subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True, check=False).stdout or ""
+        pref = qproject.read().get("linux_clipboard", "auto")
+        candidates = ([pref] if pref and pref != "auto" else []) + ["wl-paste", "xclip", "xsel"]
+        for tool in candidates:
+            base = "wl-paste" if tool == "wl-copy" else tool
+            exe = shutil.which(base)
+            if not exe:
+                continue
+            cmd = [exe, "--no-newline"] if base == "wl-paste" else [exe, "-o", "-selection", "clipboard"] if base == "xclip" else [exe, "--clipboard", "--output"]
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode == 0:
+                return res.stdout or ""
+    except OSError:
+        pass
+    return ""
+
 def open_with_os(target):
     if sys.platform == "darwin":
         subprocess.run(["open", str(target)], check=False)
@@ -3460,7 +3481,7 @@ def maybe_raise_cap_dialog(scr, worker, model=None):
             new_cap = max(cur_cap + min_delta, min(100, cur_cap + delta))
         else:
             new_cap = min(100, cur_cap + delta)
-    qlimits.set_temp_cap(OUT, worker, new_cap, base_cap, info["window"])
+    qlimits.set_temp_cap(OUT, info["group"], new_cap, base_cap, info["window"])
     return True
 
 
@@ -3779,12 +3800,61 @@ CHOICES = {   # model and effort choices per worker; Enter keeps the current one
                 "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high"],
                []),   # from agy models; effort is encoded in the model name (orchestrator rejects --effort)
 }
+def _read_esc_or_paste(scr):
+    """After reading ESC (27), distinguish bare Esc (returns None) from CSI bracketed paste (returns text) or stray escape sequence (returns '')."""
+    scr.nodelay(True)
+    try:
+        nxt = scr.getch()
+        if nxt == -1:
+            return None
+        seq = [nxt]
+        while len(seq) < 16:
+            ch = scr.getch()
+            if ch == -1:
+                break
+            seq.append(ch)
+            if seq == [ord("["), ord("2"), ord("0"), ord("0"), ord("~")]:
+                pasted = []
+                tail_esc = []
+                scr.nodelay(False)
+                scr.timeout(200)
+                while True:
+                    pc = scr.getch()
+                    if pc == -1:
+                        break
+                    if pc == 27:
+                        tail_esc = [27]
+                    elif tail_esc:
+                        tail_esc.append(pc)
+                        if tail_esc == [27, ord("["), ord("2"), ord("0"), ord("1"), ord("~")]:
+                            break
+                        if len(tail_esc) >= 6 or (len(tail_esc) == 2 and pc != ord("[")):
+                            for k in tail_esc:
+                                if 32 <= k < 127 or k in (9, 10, 13):
+                                    pasted.append(chr(k))
+                            tail_esc = []
+                    elif pc in (9, 10, 13) or 32 <= pc < 127:
+                        pasted.append(chr(pc))
+                return "".join(pasted)
+            if (64 <= ch <= 126 and not (ch == ord("[") and len(seq) == 1)):
+                break
+        return ""
+    finally:
+        scr.nodelay(False)
+        scr.timeout(-1)
+
 def ask_box(scr, prompt, default="", allow_newlines=False):
     """Large scrollable multi-line text editor box; Enter saves (or inserts newline if allow_newlines), Esc cancels."""
     buf = list(default or "")
     pos = len(buf)
     scroll_y = 0
     scr.timeout(-1)
+    if sys.stdout.isatty():
+        try:
+            sys.stdout.write("\x1b[?2004h")
+            sys.stdout.flush()
+        except OSError:
+            pass
 
     def _layout(text, width):
         lines = []
@@ -3870,7 +3940,29 @@ def ask_box(scr, prompt, default="", allow_newlines=False):
                 pos += 1
                 continue
             if c == 27:
-                return None
+                pasted = _read_esc_or_paste(scr)
+                if pasted is None:
+                    return None
+                if pasted:
+                    clean = pasted.replace("\r\n", "\n").replace("\r", "\n")
+                    if not allow_newlines:
+                        clean = " ".join(clean.splitlines())
+                    for ch in clean:
+                        if ch == "\n" or 32 <= ord(ch) < 127:
+                            buf.insert(pos, ch)
+                            pos += 1
+                continue
+            if c == 22:  # Ctrl-V: paste from OS clipboard
+                pasted = paste_from_clipboard()
+                if pasted:
+                    clean = pasted.replace("\r\n", "\n").replace("\r", "\n")
+                    if not allow_newlines:
+                        clean = " ".join(clean.splitlines())
+                    for ch in clean:
+                        if ch == "\n" or 32 <= ord(ch) < 127:
+                            buf.insert(pos, ch)
+                            pos += 1
+                continue
             if c in (3, 21):  # Ctrl-C or Ctrl-U: clear all
                 buf.clear()
                 pos = 0
@@ -3914,12 +4006,24 @@ def ask_box(scr, prompt, default="", allow_newlines=False):
                 buf.insert(pos, chr(c))
                 pos += 1
     finally:
+        if sys.stdout.isatty():
+            try:
+                sys.stdout.write("\x1b[?2004l")
+                sys.stdout.flush()
+            except OSError:
+                pass
         scr.timeout(tick())
         scr.clear()
 
 def ask_line(scr, prompt, default=""):
     """one line typed in a centred dialog; Enter returns it (or the default), Esc returns None"""
     txt = ""; scr.timeout(-1)
+    if sys.stdout.isatty():
+        try:
+            sys.stdout.write("\x1b[?2004h")
+            sys.stdout.flush()
+        except OSError:
+            pass
     try:
         while True:
             h, w = scr.getmaxyx()
@@ -3937,16 +4041,37 @@ def ask_line(scr, prompt, default=""):
                 shown = txt[-(bw - 8):]
                 row(yy + 1, (TL[3] + "  " + SYM["pick"] + " " + shown + "_").ljust(bw - 1) + TL[3], DA | curses.A_BOLD)
                 row(yy + 2, (TL[3] + "  " + ("default: " + default[:bw - 16] if default else "")).ljust(bw - 1) + TL[3], DA | curses.A_DIM)
-                hint = " Enter accept · Esc cancel " if UTF else " Enter accept  Esc cancel "
+                hint = " Enter accept · Ctrl-V paste · Esc cancel " if UTF else " Enter accept  Ctrl-V paste  Esc cancel "
                 row(yy + 3, TL[4] + hint.rjust(bw - 2, TL[1]) + TL[5], C["key"])
             except curses.error: pass
             scr.refresh()
             c = scr.getch()
             if c in (curses.KEY_ENTER, 10, 13): return txt.strip() or default
-            if c == 27: return None
+            if c == 27:
+                pasted = _read_esc_or_paste(scr)
+                if pasted is None:
+                    return None
+                if pasted:
+                    txt += " ".join(pasted.replace("\r", "\n").splitlines())
+                continue
+            if c == 22:
+                pasted = paste_from_clipboard()
+                if pasted:
+                    txt += " ".join(pasted.replace("\r", "\n").splitlines())
+                continue
+            if c in (3, 21):
+                txt = ""
+                continue
             if c in (curses.KEY_BACKSPACE, 127, 8): txt = txt[:-1]
             elif 32 <= c < 127: txt += chr(c)
-    finally: scr.timeout(tick()); scr.clear()
+    finally:
+        if sys.stdout.isatty():
+            try:
+                sys.stdout.write("\x1b[?2004l")
+                sys.stdout.flush()
+            except OSError:
+                pass
+        scr.timeout(tick()); scr.clear()
 
 # ---- look: colours, symbols, scrolling titles ----
 import locale
@@ -6713,7 +6838,7 @@ def ui(scr, rows):
     reply_until = 0
     reply_status = ""
     typed, hist, hpos, spos, note = "", [], 0, 0, ""
-    rev = False; SOFF = [0]; BACK = {}; VERB = {}; QMODE = {}; curses.mousemask(curses.BUTTON4_PRESSED | getattr(curses, "BUTTON5_PRESSED", 0x200000))
+    rev = False; SOFF = [0]; BACK = {}; VERB = {}; QMODE = {}; curses.mousemask(0)
     searching, prio, pro_only, with_closed = False, None, False, True
     for m_ in M: M[m_]["tree0"] = M[m_]["tree"]; M[m_]["tree"] = tree_of(m_)
     show_done = [False]; hsel = 0; keep = [None]; WARNED = set(); dsel = 0; gsel = 0; GC = {}; QFOC = [False]; qsel = [0]; qpage = [1]; wsel = 0; IMODE = [None]; itext = [""]; FILT = [None]; RPOS = {}; NBAR = [1]; BACKMAX = [0]; NOSHIFT = [False]; HOFF = [0]; WMAX = [0]; last_tab = tab; control_seen = [NEWOUT["all"]]
