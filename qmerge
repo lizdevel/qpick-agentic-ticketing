@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Gather ticket patches in the merge worktree and defer unresolved conflicts."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import qartifacts
+import qhelper
+import qlimits
+
+BIN = Path(__file__).resolve().parent
+OUT = Path(os.environ.get("OUT", "~/qwork-out")).expanduser()
+WORK = Path(os.environ.get("MERGE_DIR", "~/liz-dev-qwen-merge")).expanduser()
+SRC = Path(os.environ.get("SRC", "~/liz-dev")).expanduser()
+HELPERS = ("claude", "codex", "gemini", "copilot")
+
+def git(*args, cwd=None, check=True):
+    return subprocess.run(["git", *args], cwd=cwd or WORK, check=check, capture_output=True)
+
+def paths(raw):
+    return {os.fsdecode(path) for path in raw.split(bytes(1)) if path}
+
+def index_outside(conflicts):
+    return sorted(record for record in git("ls-files", "--stage", "-z").stdout.split(bytes(1))
+                  if b"\t" in record and os.fsdecode(record.split(b"\t", 1)[1]) not in conflicts)
+
+def resolver(worker, ticket, conflicts):
+    model = qlimits.selected_model(OUT, worker)
+    if qlimits.check(OUT, worker, model)[0] or qhelper.profile(OUT, worker, model)["mode"] != "code":
+        return False
+    prompt = ("Resolve Git conflict markers for " + ticket +
+              ". Preserve the intent of both sides. Edit only these conflicted paths. Do not run commands or commit.\n"
+              + json.dumps(sorted(conflicts)))
+    before = index_outside(conflicts)
+    import shutil
+    if worker == "claude":
+        command = ["env", "-u", "ANTHROPIC_API_KEY", os.environ.get("QPICK_CLAUDE_BIN", "claude"), "-p", prompt, "--tools", "Read,Edit,Write",
+                   "--permission-mode", "acceptEdits", "--strict-mcp-config"]
+    elif worker == "codex":
+        command = [os.environ.get("QPICK_CODEX_BIN", "codex"), "-a", "never", "exec", "-s", "workspace-write", prompt]
+    elif worker == "gemini":
+        agy_bin = os.environ.get("QPICK_AGY_BIN") or shutil.which("agy") or str(Path.home() / ".gemini/bin/agy")
+        command = [agy_bin, "-p", prompt, "--mode", "accept-edits", "--sandbox"]
+    else:
+        command = [os.environ.get("QPICK_COPILOT_BIN", "copilot"), "-p", prompt, "--allow-tool", "write", "--no-ask-user"]
+    try:
+        with (OUT / ("conflict-" + ticket + ".log")).open("a") as log:
+            code = subprocess.call([str(BIN / "qdeadline"), "10m", *command], cwd=WORK,
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if code:
+            return False
+        changed = (paths(git("diff", "--name-only", "-z").stdout) |
+                   paths(git("ls-files", "--others", "--exclude-standard", "-z").stdout))
+        if changed - conflicts or index_outside(conflicts) != before:
+            return False
+        for name in conflicts:
+            path = WORK / name
+            if path.is_symlink() or (path.is_file() and any(
+                    line.startswith((b"<<<<<<< ", b"||||||| ", b"=======", b">>>>>>> "))
+                    for line in path.read_bytes().splitlines())):
+                return False
+        git("add", "-A", "--", *sorted(conflicts))
+        return not git("ls-files", "-u", "-z").stdout and git("diff", "--cached", "--check", "--", *sorted(conflicts), check=False).returncode == 0
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+def collect(args):
+    explicit = next((arg for arg in args if arg in HELPERS), None)
+    attended = "--attended" in args
+    only = next((arg for arg in args if qartifacts.TICKET.fullmatch(arg)), None)
+    if not WORK.is_dir():
+        WORK.parent.mkdir(parents=True, exist_ok=True)
+        branch = ("qpick/" + os.environ["QPICK_PROJECT_KEY"] + "/merged"
+                  if os.environ.get("QPICK_LEGACY") == "0" else "qwen/merged")
+        base = os.environ.get("QPICK_BASE_REF", "m2-m3-local")
+        first = git("worktree", "add", "-b", branch, str(WORK), base, cwd=SRC, check=False)
+        if first.returncode:
+            git("worktree", "add", str(WORK), branch, cwd=SRC)
+    if git("ls-files", "-u").stdout:
+        sys.exit("Resolve the existing merge worktree conflicts before collecting patches.")
+    summary_path = OUT / "summary.tsv"
+    if not summary_path.is_file():
+        return
+    runs = {}
+    for line in summary_path.read_text(errors="replace").splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 5 and qartifacts.TICKET.fullmatch(fields[0]):
+            runs[fields[0]] = fields
+    merged_list = OUT / "merged.txt"
+    merged_list.touch()
+    merged = set(merged_list.read_text().split())
+    for ticket, fields in runs.items():
+        patch = OUT / (ticket + ".patch")
+        pending = OUT / ("conflict-" + ticket + ".json")
+        if ticket in merged or fields[2] != "DONE" or not patch.is_file() or (only and only != ticket):
+            continue
+        if pending.exists() and not only:
+            continue
+        git("add", "-A")
+        snapshot = git("write-tree").stdout.strip().decode()
+        def restore():
+            git("add", "-A", check=False)
+            git("read-tree", "--reset", "-u", snapshot)
+        def apply():
+            return git("apply", "--3way", "--index", str(patch), check=False).returncode == 0
+        try:
+            applied = apply()
+            conflicts = paths(git("diff", "--name-only", "--diff-filter=U", "-z").stdout)
+            solved_by = ""
+            if not applied and conflicts and (not attended or explicit):
+                helpers = tuple(dict.fromkeys(([explicit] if explicit else []) + list(HELPERS)))
+                if attended: helpers = (explicit,)
+                for helper in helpers:
+                    if resolver(helper, ticket, conflicts):
+                        applied, solved_by = True, helper
+                        break
+                    restore()
+                    if apply():
+                        applied = True
+                        break
+            if not applied:
+                restore()
+                qartifacts.atomic(pending, json.dumps({"ticket": ticket, "paths": sorted(conflicts),
+                                                       "recommendation": HELPERS[0] if conflicts else None}))
+                print(ticket, "set aside for Check ·", ", ".join(sorted(conflicts)) or "patch has no usable common base", flush=True)
+                continue
+            subprocess.run([str(BIN / "qtick"), "note", str(WORK), "Patch collected from " + fields[4] + "; review before landing.", ticket],
+                           cwd=WORK, stdout=subprocess.DEVNULL)
+            git("add", "-A")
+            with merged_list.open("a") as file:
+                file.write(ticket + "\n")
+            pending.unlink(missing_ok=True)
+            print(ticket, "resolved by " + solved_by if solved_by else "applied cleanly", flush=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            restore()
+            print(ticket, "set aside:", error, flush=True)
+            qartifacts.atomic(pending, json.dumps({"ticket": ticket, "paths": [], "recommendation": None}))
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    with (OUT / "merge.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("A patch collection is already running.")
+        collect(sys.argv[1:])

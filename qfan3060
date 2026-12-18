@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# qfan3060: GPU fans on the 3060 box.  qfan3060 (show) | qfan3060 60 (hold at 60%) | qfan3060 auto
+# With no argument in a terminal it shows the reading and asks. Setting needs the box's sudo password, typed by you.
+R='~/ai/llm/bin/qfan'
+if [ $# -eq 0 ]; then
+  ssh qwen-3060 "$R"; [ -t 0 ] || exit 0
+  printf 'New speed: 30 to 100, a = automatic, Enter = leave it: '; read -r v
+  case "$v" in "") exit 0;; a*) set -- auto;; *) set -- "$v";; esac
+fi
+case "$1" in status) exec ssh qwen-3060 "$R";; auto|[0-9]*) exec ssh -t qwen-3060 "$R $1";; *) sed -n '2,3p' "$0"; exit 1;; esac

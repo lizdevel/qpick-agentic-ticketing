@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""qtrace WORKER: copy stdin to that worker's trace files, one file per day, split by size, old ones removed.
+Settings in $OUT/trace.WORKER (key=value lines): dir, maxmb (0 = no limit), split (size | daily | both), keepdays (0 = keep all)."""
+import os, sys, time, glob
+OUT = os.path.expanduser(os.environ.get("OUT", "~/qwork-out")); b = sys.argv[1]
+def conf():
+    c = {"dir": "~/qwork-logs", "maxmb": "50", "split": "both", "keepdays": "30"}
+    try:
+        for l in open(os.path.join(OUT, "trace." + b)):
+            if "=" in l: k, v = l.strip().split("=", 1); c[k.strip()] = v.strip()
+    except OSError: pass
+    return c
+c = conf(); d = os.path.join(os.path.expanduser(c["dir"]), b); os.makedirs(d, exist_ok=True)
+maxb = float(c["maxmb"] or 0) * 1048576; keep = int(c["keepdays"] or 0); split = c["split"]
+def target():
+    day = time.strftime("%Y-%m-%d") if split in ("daily", "both") else "trace"
+    n = 0
+    while True:
+        f = os.path.join(d, "%s%s.txt" % (day, "" if n == 0 else ".%d" % n))
+        if split == "daily" or not maxb or not os.path.exists(f) or os.path.getsize(f) < maxb: return f
+        n += 1
+if keep:
+    for f in glob.glob(os.path.join(d, "*.txt")):
+        if time.time() - os.path.getmtime(f) > keep * 86400: os.remove(f)
+f = target(); fh = open(f, "a")
+for line in sys.stdin:
+    fh.write(time.strftime("%H:%M:%S ") + line); fh.flush()
+    if maxb and split != "daily" and fh.tell() >= maxb or (split in ("daily", "both") and not os.path.basename(f).startswith(time.strftime("%Y-%m-%d"))):
+        fh.close(); f = target(); fh = open(f, "a")

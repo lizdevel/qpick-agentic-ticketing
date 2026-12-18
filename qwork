@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# qwork: give the local Qwen model one ticket at a time and keep each result as its own patch.
+#   qwork DIR PT-0001 PT-0002 ...     work through these tickets, in order, in worktree DIR
+#   qwork DIR -f list.txt             the same, ticket ids one per line
+# For each ticket: a fresh conversation, file edits only (no shell commands, so no git, no tests),
+# then the change is saved as OUT/<ticket>.patch and the worktree is put back as it was.
+# Nothing is committed. Re-running skips tickets that already have a result.
+#   OUT=<dir>   where results go (default: DIR/../qwork-out)      LIMIT=30m  time allowed per ticket
+#   TICKETS=<glob of csv files>  (default: DIR/docs/programme/tickets/*.csv)
+set -euo pipefail
+trap '' HUP
+export QWEN_CODE_SUPPRESS_YOLO_WARNING=1   # it runs inside sandbox-exec, which Qwen Code cannot see
+die() { echo "qwork: $*" >&2; exit 1; }
+[ -d "${1:-}" ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+DIR=$(cd "$1" && pwd); shift
+if [ "${1:-}" = -f ]; then mapfile -t IDS < <(grep -v '^\s*$' "$2"); else IDS=("$@"); fi
+[ ${#IDS[@]} -gt 0 ] || die "no tickets given"
+git -C "$DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$DIR is not a git worktree"
+[ -z "$(git -C "$DIR" status --porcelain)" ] || die "$DIR has uncommitted changes; qwork needs a clean worktree of its own"
+OUT=${OUT:-$(dirname "$DIR")/qwork-out}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+QCODE=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/qcode
+DEADLINE="$(dirname "$QCODE")/qdeadline"
+ARTIFACTS="$(dirname "$QCODE")/qartifacts.py"
+row() { python3 - "$OUT/desk.json" "$1" "${TICKETS:-$DIR/docs/programme/tickets/*.csv}" <<'PYROW'
+import csv
+import glob
+import json
+import sys
+
+desk_file, ticket, pattern = sys.argv[1:]
+sources = sorted(glob.glob(pattern))
+try:
+    with open(desk_file) as file:
+        desk = json.load(file)
+except (OSError, ValueError):
+    desk = {}
+row = next((r for r in desk.get("new", []) if r.get("ticket") == ticket), None)
+if row is None:
+    for path in sources:
+        try:
+            with open(path, newline="") as file:
+                row = next((r for r in csv.DictReader(file) if r.get("ticket") == ticket), None)
+        except OSError:
+            continue
+        if row is not None:
+            break
+if row is None or ticket in desk.get("deleted", []):
+    sys.exit(3)
+row.update(desk.get("edits", {}).get(ticket, {}))
+for key in ("title", "module_name", "done_when", "requirements", "refinement_note", "is_adr", "adrs"):
+    if row.get(key):
+        val = row[key]
+        if key == "is_adr" and str(val).lower() == "yes":
+            print("project adr: YES (this ticket defines a project ADR — respect and document the architectural decision)")
+        elif key == "adrs":
+            print("attached adrs to consider: " + str(val) + " (read and respect these ADRs)")
+        elif key != "is_adr":
+            print(key.replace("_", " ") + ": " + str(val))
+PYROW
+}
+errs() { grep -E 'error TS|[0-9]+:[0-9]+ +error|^FAIL' "$1" 2>/dev/null | sed -E 's/\([0-9]+,[0-9]+\)//; s/^ *[0-9]+:[0-9]+ +//' | sort -u; }
+BASEF="$OUT/baseline.$(git -C "$DIR" rev-parse --short HEAD).check"
+if [ "${QCHECK:-1}" = 1 ] && [ -f "$DIR/scripts/sophie-ci.sh" ] && [ ! -s "$BASEF" ]; then
+  echo "measuring what the checks say about the untouched branch (once per commit)"
+  SOPHIE_SSH_REUSE=1 "$DEADLINE" "${LIMIT:-30m}" bash "$DIR/scripts/sophie-ci.sh" dev "$DIR" quick >"$BASEF" 2>&1 || true
+fi
+for id in "${IDS[@]}"; do
+  if [ -e "$OUT/$id.log" ]; then echo "$id  skipped (already has a result in $OUT)"; continue; fi
+  [[ "$id" =~ ^(PT|NEW)-[0-9]+$ ]] || continue
+  work_mode=$(python3 "$ARTIFACTS" mode "$OUT" "$id")
+  mode_prompt="Implement the ticket and prepare its patch. If this is a group, complete all listed tickets in this session and report DONE only if all are done."
+  case "$work_mode" in
+    PLAN|RESEARCH) mode_prompt="Work in $work_mode mode. Do not edit the worktree. Put your Markdown deliverable in your final response between lines ${work_mode}_BEGIN and ${work_mode}_END. Then report RESULT: DONE.";;
+  esac
+  t=$(row "$id") || { echo "$id  not found in the ticket files"; continue; }
+  if [ -s "$OUT/$id.group" ]; then
+    while IFS= read -r member; do
+      [[ "$member" =~ ^(PT|NEW)-[0-9]+$ ]] || continue
+      details=$(row "$member") || continue
+      t="$t
+
+Additional ticket $member
+$details
+$(python3 "$ARTIFACTS" context "$OUT" "$member")"
+    done <"$OUT/$id.group"
+  fi
+  if [ -s "$OUT/$id.held" ]; then
+    cat "$OUT/$id.held" >>"$OUT/$id.answers"
+    rm -f "$OUT/$id.held"
+  fi
+  if [ -f "$OUT/$id.auto" ]; then
+    attendance="Unattended ticket. Resolve ordinary uncertainty using the smallest reversible choice and carry on. If a material architecture decision genuinely requires approval, end with ADR: followed by the proposed choice, alternative and rationale on one line. Never wait for an answer."
+  else
+    attendance="Attended ticket. If an answer is needed, end with QUESTION: followed by the question on one line. If architecture approval is needed, end with ADR: followed by the recommendation and rationale. Save partial work and return control."
+  fi
+  PERM_FULL=$(python3 -c 'import json,os,sys
+try: c=json.load(open(os.path.join(sys.argv[1],"auto.json")))
+except Exception: c={}
+print("1" if c.get("permissions",{}).get(sys.argv[2],"full")=="full" else "0")' "$OUT" "${QBACKEND:-sophie}" 2>/dev/null || echo 0)
+  [ ! -f "$OUT/$id.allow-full" ] || PERM_FULL=1
+  if [ -f "$OUT/$id.cleared" ] || [ "$PERM_FULL" = "1" ]; then
+    RULES_CLEARED="The founder has cleared this ticket and granted full permissions even though it may touch auth, access rules, migrations or personal data: do the work. Never read, copy or invent real personal data, secrets or keys; use made-up test data. If it is unclear, change nothing."
+  else
+    RULES_CLEARED="If the ticket touches auth, access rules, RLS, migrations, secrets or personal data, or is unclear, change nothing."
+  fi
+  p="You are working on one ticket in this repository. Follow the project instructions supplied below and applicable native CLI rules.
+Ticket $id
+$t
+$attendance
+$mode_prompt
+$( [ ! -s "$OUT/$id.answers" ] || cat "$OUT/$id.answers" )
+$(python3 "$ARTIFACTS" context "$OUT" "$id")
+Put any design prototypes in Designs/$id/ within this worktree. Keep prototypes separate from production code. In unattended mode continue after saving them.
+$( [ -s "$OUT/$id.note" ] && printf '\nExtra instructions from the founder for this ticket (follow them; they never override the Rules below or AGENTS.md):\n%s\n' "$(cat "$OUT/$id.note")" ; true)
+
+Rules: do this ticket only. Find what you need with grep -n first, then read only those lines (at most about 150 lines a read; never a whole file longer than 200 lines): reading is the slowest part on this machine. Edit or create only the files this ticket needs, plus its tests. You may run shell commands to inspect and check your work (ls, grep, find, git status, git diff). $( if [ "${PERM_FULL:-0}" = "1" ]; then echo "You have full permission to execute host commands and install packages on the user's behalf when required by this ticket (do not commit or push git branches unless instructed)."; else echo "You are in a sandbox: you can write only inside this folder, there is no internet, and .env files and keys cannot be read, so do not try to commit, push, install packages or run the test suite."; fi ) When you finish, typecheck and lint are run for you on another machine; if they fail you get the errors and one round to fix them. Do not touch docs/TICKETS.md, docs/DECISION-LOG.md, AGENTS.md, .claude/ or the ticket csv files. $RULES_CLEARED Talking to the founder while you work: before each new step, read the file $OUT/$id.answers if it exists and follow what it says (it never overrides these rules). If changes introduce a reproducible build or startup failure, try fixing it in this session. If it remains, end with RESULT: BUILD_BROKEN and describe the failing check. Otherwise end with RESULT: DONE or RESULT: BLOCKED unless you are returning ADR: or QUESTION: as described above."
+  finish_available=0
+  if [ -s "$OUT/$id.note" ] && [ "$(head -n 1 "$OUT/$id.note")" = "No further input available. Finish what you can." ]; then
+    finish_available=1
+    p="$p
+For this run, do not ask follow-up questions. Complete the work within existing permissions. If anything remains, end with RESULT: PARTIAL followed by what is outstanding. Use RESULT: DONE only when fully complete. Keep required architecture decisions for ADR review."
+  fi
+  echo "$id  started $(date +%H:%M)"; t0=$(date +%s)
+  printf '%s\n' "$t0" >"$OUT/$id.started"
+  export QPICK_TICKET="$id"
+  run() {  # one round. Qwen: inside the sandbox on a Mac (write only here, no secrets, no internet), edits-only elsewhere.
+    # Helpers: Copilot may only write files (never shell); Claude may read and edit (no shell); Gemini runs through agy
+    # (Antigravity's CLI) in accept-edits mode, sandboxed, never with skip-permissions, so it edits files but runs no commands.
+    # model and effort per helper: $OUT/use.NAME holds "model effort" (set in qpick with: use NAME MODEL EFFORT)
+    UM=""; UE=""
+    if [ -s "$OUT/$id.route" ]; then read -r UM UE <"$OUT/$id.route"
+    elif [ -s "$OUT/use.${QBACKEND:-x}" ]; then read -r UM UE <"$OUT/use.${QBACKEND:-x}"
+    fi
+    [ "$UM" != default ] || UM=""
+    [ "$UE" != default ] || UE=""
+    local worker="${QBACKEND:-sophie}" launcher
+    python3 - "$DIR" "$OUT" <<'PY' 2>/dev/null || true
+import json, os, sys
+from pathlib import Path
+cfg_path = Path.home() / ".copilot" / "config.json"
+if cfg_path.parent.exists() or True:
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    try: data = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    except Exception: data = {}
+    tf = data.setdefault("trustedFolders", [])
+    changed = False
+    for p in sys.argv[1:]:
+        rp = os.path.realpath(os.path.expanduser(p))
+        for cand in (p, rp):
+            if cand and cand not in tf:
+                tf.append(cand); changed = True
+    if changed:
+        cfg_path.write_text(json.dumps(data, indent=2) + "\n")
+PY
+    local -a argv
+    launcher="$(dirname "$QCODE")/qhelper.py"
+    case "$worker" in
+      copilot)
+        COPILOT_BIN="${QPICK_COPILOT_BIN:-copilot}"
+        if [ "${PERM_FULL:-0}" = "1" ]; then
+          export COPILOT_ALLOW_ALL=true
+          argv=("$COPILOT_BIN" --allow-all-tools --add-dir "$OUT" --no-ask-user -s)
+        else
+          argv=("$COPILOT_BIN" --allow-tool write --add-dir "$OUT" --no-ask-user -s)
+        fi;;
+      claude) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --allowedTools "Read Edit Write Grep Glob" --permission-mode acceptEdits --model "${UM:-sonnet}" --effort "${UE:-low}");;
+      codex) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s workspace-write --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+      gemini)
+        AGY_BIN="${QPICK_AGY_BIN:-$(command -v agy 2>/dev/null || echo "$HOME/.gemini/bin/agy")}"
+        if [ "${PERM_FULL:-0}" = "1" ]; then
+          argv=("$AGY_BIN" --mode auto --dangerously-skip-permissions ${UM:+--model "$UM"})
+        else
+          local mode=accept-edits
+          [ ! -f "$OUT/$id.auto" ] || mode=auto
+          argv=("$AGY_BIN" --mode "$mode" --sandbox ${UM:+--model "$UM"})
+        fi;;
+      *) argv=();;
+    esac
+    if [ "$work_mode" != EXECUTE ]; then
+      case "$worker" in
+        copilot) argv=("${QPICK_COPILOT_BIN:-copilot}" --no-ask-user -s);;
+        claude) argv=("${QPICK_CLAUDE_BIN:-claude}" --output-format stream-json --verbose --tools "Read,Grep,Glob" --permission-mode plan --model "${UM:-sonnet}" --effort "${UE:-low}");;
+        codex) argv=("${QPICK_CODEX_BIN:-codex}" -a never exec -C "$DIR" -s read-only --skip-git-repo-check ${UM:+-m "$UM"} ${UE:+-c "model_reasoning_effort=$UE"});;
+        gemini)
+          AGY_BIN="${QPICK_AGY_BIN:-$(command -v agy 2>/dev/null || echo "$HOME/.gemini/bin/agy")}"
+          if [ "${PERM_FULL:-0}" = "1" ]; then
+            argv=("$AGY_BIN" --mode plan --dangerously-skip-permissions ${UM:+--model "$UM"})
+          else
+            argv=("$AGY_BIN" --mode plan --sandbox ${UM:+--model "$UM"})
+          fi;;
+      esac
+    fi
+    if [ "${#argv[@]}" -gt 0 ]; then
+      if [ "$worker" = claude ]; then
+        python3 "$launcher" "$OUT" "$worker" "${UM:-default}" "$DIR" "$DEADLINE" "$WT" "$1" "${argv[@]}" 2>&1 |
+          "$(dirname "$QCODE")/qstream" >>"$OUT/$id.log" || echo "[qwork: $worker failed]" >>"$OUT/$id.log"
+      else
+        python3 "$launcher" "$OUT" "$worker" "${UM:-default}" "$DIR" "$DEADLINE" "$WT" "$1" "${argv[@]}" >>"$OUT/$id.log" 2>&1 ||
+          echo "[qwork: $worker exited with $?]" >>"$OUT/$id.log"
+      fi
+      return
+    fi
+    local profile_mode guidance qwen_prompt
+    profile_mode=$(python3 "$launcher" "$OUT" "$worker" default "$DIR")
+    if [ "$profile_mode" != code ]; then
+      echo "RESULT: CHECK · local Qwen jobs require Code mode in the queue" >>"$OUT/$id.log"
+      return
+    fi
+    guidance=$(python3 "$launcher" "$OUT" "$worker" default "$DIR" instructions)
+    qwen_prompt="$1"
+    if [ -n "$guidance" ]; then
+      qwen_prompt="$qwen_prompt
+Project instructions selected in qpick:
+$guidance"
+    fi
+    local approval=auto-edit
+    [ "$work_mode" = EXECUTE ] || approval=plan
+    if [ "${QSHELL:-1}" = 1 ] && [ "$(uname)" = Darwin ]; then
+      QBACKEND="${QBACKEND:-sophie}" "$(dirname "$QCODE")/qtunnel" >/dev/null 2>&1 || true
+      [ "$work_mode" != EXECUTE ] || approval=yolo
+      sandbox-exec -f "$HOME/.local/share/qwen-code/qwork.sb" -D TARGET_DIR="$(cd "$DIR" && pwd -P)" -D HOME_DIR="$HOME" -D TMP_DIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" \
+        "$QCODE" "$DIR" "$qwen_prompt" --approval-mode "$approval" --max-wall-time "$WT" ${FAST:+--max-session-turns 25} -o stream-json
+    else "$QCODE" "$DIR" "$qwen_prompt" --approval-mode "$approval" --max-wall-time "$WT" ${FAST:+--max-session-turns 25} -o stream-json; fi 2>&1 | { if [ -f "$OUT/trace.${QBACKEND:-sophie}" ]; then   # full trace: every event, untouched (qtrace files it by date and size)
+    tee >(sed "1i\\
+==== $id ====" | "$(dirname "$QCODE")/qtrace" "${QBACKEND:-sophie}"); else cat; fi; } | "$(dirname "$QCODE")/qstream" >>"$OUT/$id.log" 2>&1 \
+      || echo "[qwork: tool exited with ${PIPESTATUS[0]}]" >>"$OUT/$id.log"   # live: each step lands in the log as it happens
+  }
+  check() {  # typecheck and lint on Sophie, run by this script (outside the sandbox); 0 pass, 1 fail, other = could not run
+    [ "${QCHECK:-1}" = 1 ] && [ "${QBACKEND:-}" != gemini ] && [ -f "$DIR/scripts/sophie-ci.sh" ] || return 9
+    SOPHIE_SSH_REUSE=1 "$DEADLINE" "${LIMIT:-30m}" bash "$DIR/scripts/sophie-ci.sh" dev "$DIR" quick >"$OUT/$id.check" 2>&1; local r=$?
+    [ $r = 1 ] || return $r
+    # the branch may already have errors of its own: only errors this ticket added count
+    comm -13 <(errs "$BASEF") <(errs "$OUT/$id.check") >"$OUT/$id.newerrors"
+    [ -s "$OUT/$id.newerrors" ] || { rm -f "$OUT/$id.newerrors"; return 0; }
+    return 1
+  }
+  FAST=; { [ -f "$OUT/$id.fast" ] || [ -f "$OUT/fast.${QBACKEND:-sophie}" ]; } && case "${QBACKEND:-sophie}" in copilot|claude|gemini|codex) ;; *) FAST=1;; esac
+  [ -n "$FAST" ] && echo "[qwork: fast mode: thinking off, at most 25 turns and ${FASTLIMIT:-15m}; the typecheck and lint check is skipped, so check it later from the Done screen]" >>"$OUT/$id.log"
+  WT=${LIMIT:-30m}; [ -s "$OUT/$id.limit" ] && WT=$(cat "$OUT/$id.limit"); QFAST=; [ -n "$FAST" ] && { WT=${FASTLIMIT:-15m}; QFAST=1; }; export QFAST; QAUTOCOMPACT=$(cat "$OUT/autocompact.${QBACKEND:-sophie}" 2>/dev/null || echo 50); export QAUTOCOMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$QAUTOCOMPACT
+  if [ -f "$OUT/$id.auto" ]; then printf '%s\n' '[qwork: unattended]' >"$OUT/$id.log"; fi
+  if [ -s "$OUT/$id.repair-patch" ]; then
+    repair_patch=$(cat "$OUT/$id.repair-patch")
+    if ! git -C "$DIR" apply --3way "$repair_patch" >>"$OUT/$id.log" 2>&1; then
+      git -C "$DIR" reset -q --hard
+      echo "RESULT: CHECK · the retained P0 patch does not apply" >>"$OUT/$id.log"
+    fi
+    rm -f "$OUT/$id.repair-patch"
+  fi
+  if ! grep -q '^RESULT: CHECK' "$OUT/$id.log" 2>/dev/null; then run "$p"; fi
+  chk=unchecked
+  if [ -n "$FAST" ]; then chk=FAST
+  elif [ "$work_mode" = EXECUTE ] && ! grep -Eq '^(ADR: |QUESTION: |RESULT: (TIMEOUT|CHECK))' "$OUT/$id.log" && [ -n "$(git -C "$DIR" status --porcelain)" ]; then
+    rc=0; check || rc=$?
+    if [ $rc = 1 ] && [ "$(python3 "$(dirname "$QCODE")/qhelper.py" "$OUT" "${QBACKEND:-sophie}" "${UM:-default}" "$DIR")" = code ]; then
+      echo "[qwork: typecheck or lint failed on Sophie; giving Qwen one round to fix it]" >>"$OUT/$id.log"
+      run "Your changes for ticket $id are in this folder, uncommitted. The project's typecheck and lint were run for you and FAILED. Fix only what these errors need, change nothing else, then end with RESULT: DONE or RESULT: BLOCKED and why.
+$(head -c 5000 "$OUT/$id.newerrors")"
+      rc=0; check || rc=$?
+    fi
+    case $rc in 0) chk=PASS;; 1) chk=FAIL;; esac
+  fi
+  if [ "$work_mode" != EXECUTE ]; then
+    git -C "$DIR" reset -q
+  else
+  if [ -s "$OUT/$id.scope" ]; then   # only these files or folders are kept; anything else it changed is thrown away
+    out=$(git -C "$DIR" status --porcelain | cut -c4- | grep -v -F -f <(sed 's|/*$||' "$OUT/$id.scope") || true)
+    [ -n "$out" ] && printf '[qwork: outside the allowed files, thrown away:\n%s]\n' "$out" >>"$OUT/$id.log"
+    xargs git -C "$DIR" add -A -- <"$OUT/$id.scope" 2>>"$OUT/$id.log" || true
+  else git -C "$DIR" add -A; fi
+  fi
+  git -C "$DIR" diff --cached --binary >"$OUT/$id.patch"
+  if [ -f "$OUT/$id.auto" ] && [ -d "$DIR/Designs/$id" ]; then
+    python3 - "$DIR" "$id" <<'DESIGN' || echo "[qwork: prototype export failed; see the saved patch]" >>"$OUT/$id.log"
+from pathlib import Path
+from shutil import copyfile
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+
+root, ticket = Path(sys.argv[1]), sys.argv[2]
+source = root / "Designs" / ticket
+changed = subprocess.check_output(["git", "-C", str(root), "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", str(source.relative_to(root))])
+if changed:
+    store = Path(os.environ.get("QPICK_PROJECT_ROOT", str(Path.home() / "liz-dev"))) / "Designs"
+    if store.is_symlink():
+        sys.exit("Designs cannot be a symbolic link")
+    store.mkdir(exist_ok=True)
+    destination = Path(tempfile.mkdtemp(prefix=ticket + "-", dir=store))
+    for entry in changed.split(bytes(1)):
+        if not entry:
+            continue
+        file = root / os.fsdecode(entry)
+        relative = file.relative_to(source)
+        if file.resolve() != file or not stat.S_ISREG(file.lstat().st_mode):
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(file, target)
+    print("Design prototype saved to", destination)
+DESIGN
+  fi
+  git -C "$DIR" reset -q --hard; git -C "$DIR" clean -fdq
+  n=$(grep -c '^diff --git' "$OUT/$id.patch" || true); [ "$n" -gt 0 ] || rm -f "$OUT/$id.patch"
+  res=$(grep -E '^RESULT: [A-Z_]+([[:space:]]|$)' "$OUT/$id.log" | tail -1 | cut -c1-120 || true); mins=$(( ($(date +%s) - t0 + 30) / 60 ))
+  w=$(echo "$res" | awk '{print $2}'); [ -n "$w" ] || w=NONE; [ "$w" = DONE ] && [ "$n" -eq 0 ] && w=NOCHANGE
+  if grep -q '^RESULT: TIMEOUT' "$OUT/$id.log"; then w=TIMEOUT
+  elif grep -q '^ADR: ' "$OUT/$id.log"; then w=ADR
+  elif [ "$finish_available" = 1 ] && grep -Eq '^(QUESTION: |RESULT: PARTIAL)' "$OUT/$id.log"; then w=PARTIAL
+  elif grep -q '^QUESTION: ' "$OUT/$id.log"; then w=QUESTION
+  fi
+  if ! python3 "$ARTIFACTS" finish "$OUT" "$id" "${UM:-${QBACKEND:-sophie}}" "$work_mode" "$w" "$t0"; then
+    w=CHECK
+    echo "[qwork: deliverable was not saved; see the ticket log]" >>"$OUT/$id.log"
+  fi
+  if [ "$w" = DONE ] || [ "$w" = NOCHANGE ]; then rm -f "$OUT/$id.critical"; fi
+  if [ "$w" = BUILD_BROKEN ] && [ "$n" -gt 0 ]; then
+    printf '%s\n' "$res" >"$OUT/$id.critical"
+  fi
+  rm -f "$OUT/$id.handover-request" "$OUT/$id.allow-full"
+  case "$w" in
+    QUESTION|ADR|CHECK) printf 'PENDING\n' >"$OUT/$id.state" ;;
+    PARTIAL) printf 'PARTIAL\n' >"$OUT/$id.state" ;;
+  esac
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$mins" "$w" "$n" "${QBACKEND:-sophie}" "$chk" >>"$OUT/summary.tsv"
+  if [ -s "$OUT/$id.group" ] && [ "$w" = DONE ]; then
+    while IFS= read -r member; do
+      [[ "$member" =~ ^(PT|NEW)-[0-9]+$ ]] || continue
+      printf '%s\t%s\tGROUPED\t0\t%s\t%s\n' "$member" "$mins" "${QBACKEND:-sophie}" "$chk" >>"$OUT/summary.tsv"
+      python3 "$ARTIFACTS" finish "$OUT" "$member" "${UM:-${QBACKEND:-sophie}}" EXECUTE "$w" "$t0" || true
+    done <"$OUT/$id.group"
+  fi
+  case "${QBACKEND:-sophie}" in copilot|claude|gemini|codex) [ -f "$OUT/trace.$QBACKEND" ] && { echo "==== $id ===="; cat "$OUT/$id.log"; } | "$(dirname "$QCODE")/qtrace" "$QBACKEND" || true;; esac
+  case "$res" in "RESULT: $w"|"RESULT: $w "*) ;; *) res="RESULT: $w" ;; esac
+  echo "$id  $res  [$n files changed, $mins min, check: $chk]"
+done
+echo "results in $OUT"

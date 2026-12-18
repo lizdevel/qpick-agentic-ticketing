@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# qdemo: run the liz-dev site from the Qwen branch (qwen/merged, ~/liz-dev-qwen-merge) on this Mac.
+#   qdemo server start|stop|open|status     the normal dev server, http://127.0.0.1:3010
+#   qdemo demo   start|stop|open|status     the showcase demo,     http://127.0.0.1:3011
+#   qdemo status | qdemo stop               both
+# It borrows node_modules and the env files from ~/liz-dev without copying them, never lets
+# Payload push schema changes to the database, and stops only what it started.
+set -uo pipefail
+W=${MERGE_DIR:-$HOME/liz-dev-qwen-merge}; MAIN=$HOME/liz-dev; OUT=${OUT:-$HOME/qwork-out}; mkdir -p "$OUT"
+port() { [ "$1" = server ] && echo 3010 || echo 3011; }
+envf() { [ "$1" = server ] && echo "$MAIN/.env.local" || echo "$MAIN/.env.showcase"; }
+pidf() { echo "$OUT/$1.pid"; }
+alive() { [ -f "$(pidf "$1")" ] && kill -0 "$(cat "$(pidf "$1")")" 2>/dev/null; }
+up() { curl -s -o /dev/null -m 3 "http://127.0.0.1:$(port "$1")/"; }
+status() { if alive "$1"; then up "$1" && echo "$1: running, http://127.0.0.1:$(port "$1")" || echo "$1: starting (log: $OUT/$1.log)"; else echo "$1: stopped"; fi; }
+stop() { if alive "$1"; then p=$(cat "$(pidf "$1")"); kill -TERM -- "-$p" 2>/dev/null || kill "$p"; rm -f "$(pidf "$1")"; echo "$1: stopped"; else rm -f "$(pidf "$1")"; echo "$1: was not running"; fi; }
+start() {
+  alive "$1" && { status "$1"; return; }
+  [ -d "$W" ] || { echo "qdemo: $W does not exist yet (run merge in qpick first)"; exit 1; }
+  [ -f "$(envf "$1")" ] || { echo "qdemo: $(envf "$1") is missing"; exit 1; }
+  ex=$(git -C "$W" rev-parse --git-path info/exclude); mkdir -p "$(dirname "$ex")"
+  for l in node_modules; do grep -qxF "$l" "$ex" 2>/dev/null || echo "$l" >>"$ex"; done
+  # Turbopack will not follow a node_modules link out of the folder, so make a copy-on-write clone (takes almost no disk)
+  [ -L "$W/node_modules" ] && rm "$W/node_modules"
+  [ -d "$W/node_modules" ] || { echo "cloning node_modules (once, about a minute)"; cp -c -R "$MAIN/node_modules" "$W/node_modules"; }
+  # source files that exist in ~/liz-dev but git ignores (so no branch has them), e.g. src/components/icons
+  git -C "$MAIN" ls-files -o -i --exclude-standard -- src | grep -v '\.DS_Store$' | while read -r f; do
+    [ -e "$W/$f" ] || { mkdir -p "$W/$(dirname "$f")"; cp "$MAIN/$f" "$W/$f"; echo "borrowed $f (not in git)"; }
+  done
+  ( cd "$W" && set -a && . "$(envf "$1")" && set +a && export PAYLOAD_DB_PUSH=false NEXT_PUBLIC_SERVER_URL="http://localhost:$(port "$1")" NEXT_DIST_DIR="$( [ "$1" = server ] && echo .next || echo .next-showcase )" \
+    && PIDF="$(pidf "$1")" nohup perl -MPOSIX -e 'setsid; open(F, ">", $ENV{PIDF}); print F $$; close F; exec @ARGV' pnpm exec next dev -H 127.0.0.1 -p "$(port "$1")" >"$OUT/$1.log" 2>&1 & ); sleep 1
+  echo "$1: starting from branch $(git -C "$W" branch --show-current) at $(git -C "$W" rev-parse --short HEAD) on http://127.0.0.1:$(port "$1")"
+}
+open_() { alive "$1" || start "$1"; for i in $(seq 1 60); do up "$1" && break; sleep 2; done; up "$1" && open "http://127.0.0.1:$(port "$1")/" || { echo "$1: did not come up; last lines of the log:"; tail -15 "$OUT/$1.log"; exit 1; }; }
+case "${1:-}:${2:-}" in
+  server:start|demo:start) start "$1";; server:stop|demo:stop) stop "$1";; server:open|demo:open) open_ "$1";;
+  server:status|demo:status) status "$1";; status:) status server; status demo;; stop:) stop server; stop demo;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
+esac

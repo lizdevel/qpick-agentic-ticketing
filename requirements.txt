@@ -1,0 +1,3 @@
+# Core runtime uses Python 3.10+ standard library on macOS & Linux.
+# Windows requires windows-curses for terminal UI support:
+windows-curses>=2.3.0; sys_platform == "win32"

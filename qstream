@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+# qstream: turn Qwen Code's stream-json events into short readable lines as they happen
+import json, sys, time
+LAST = [None]
+def short(x, n=160):
+    x = x if isinstance(x, str) else json.dumps(x)
+    x = " ".join(x.split()); return x if len(x) <= n else x[:n] + "..."
+for line in sys.stdin:
+    line = line.strip()
+    if not line: continue
+    try: e = json.loads(line)
+    except ValueError: print(line, flush=True); continue
+    t = time.strftime("%H:%M:%S"); typ = e.get("type")
+    msg = e.get("message") or {}
+    content = msg.get("content") if isinstance(msg, dict) else None
+    usage = msg.get("usage", {}) if isinstance(msg, dict) else {}
+    for stat in (e.get("context_window") or {}, usage):
+        if not isinstance(stat, dict):
+            continue
+        total = stat.get("context_window_size") or stat.get("context_window")
+        used = stat.get("used_tokens") or stat.get("input_tokens")
+        if isinstance(total, int) and total > 0 and isinstance(used, int):
+            print("[context: %d/%d]" % (used, total), flush=True)
+            break
+    if typ == "assistant" and isinstance(content, list):
+        for c in content:
+            if c.get("type") == "text" and c.get("text", "").strip(): print(c["text"].strip() if c["text"].strip().startswith(("ADR:", "QUESTION:", "RESULT:", "PLAN_BEGIN", "RESEARCH_BEGIN")) else "%s qwen: %s" % (t, c["text"].strip()), flush=True)
+            elif c.get("type") in ("tool_use", "tool_call"): print("%s  -> %s %s" % (t, c.get("name", "tool"), short(c.get("input", c.get("args", "")))), flush=True)
+            elif c.get("type") == "thinking" and c.get("thinking", "").strip(): print("%s  (thinking) %s" % (t, short(c["thinking"])), flush=True)
+    elif typ == "user" and isinstance(content, list):
+        for c in content:
+            if c.get("type") == "tool_result":
+                r = c.get("content"); r = r if isinstance(r, str) else json.dumps(r)
+                print("%s  <- %s%s" % (t, "ERROR " if c.get("is_error") else "", short(r, 120)), flush=True)
+    elif typ == "result":
+        if e.get("result"): print(e["result"], flush=True)
+        print("%s  [finished: %s, %s turns, %.0fs]" % (t, e.get("subtype", ""), e.get("num_turns", "?"), (e.get("duration_ms") or 0) / 1000), flush=True)
+    elif typ == "system" and e.get("subtype") in ("task_started", "task_progress", "task_notification"):
+        detail = e.get("description") or e.get("summary") or e.get("status") or ""
+        print("%s [subagent %s] %s · %s" % (t, e["subtype"].removeprefix("task_"), e.get("task_id", ""), short(detail, 240)), flush=True)
+    elif typ == "system" and e.get("subtype") == "init": print("%s  [started: model %s]" % (t, e.get("model", "?")), flush=True)
+    elif typ == "stream_event":
+        ev = e.get("event") or {}
+        if ev.get("type") == "goal_state":
+            a = (ev.get("goal_state") or {}).get("activity")
+            if a and a != LAST[0]: LAST[0] = a; print("%s  [%s]" % (t, a), flush=True)
+    elif typ not in ("assistant", "user", "system"): print("%s  [%s]" % (t, typ), flush=True)

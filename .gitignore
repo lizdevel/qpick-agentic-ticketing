@@ -1,0 +1,29 @@
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Local user configuration, credentials, and desk state (never commit)
+qpick.json
+*.local.json
+credentials.json
+.env
+.env.*
+*.log
+
+# Build and release artifacts
+dist/
+build/
+qpick-1.0/
+qpick-1.0.zip
+*.tar.gz
+*.zip

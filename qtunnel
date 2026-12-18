@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Open configured local model tunnels without starting models."""
+import json
+import os
+import socket
+import subprocess
+import sys
+
+from qssh import arguments
+
+machines = json.loads(os.environ.get("QPICK_MACHINES", "{}"))
+selected = os.environ.get("QBACKEND")
+if not machines and not os.environ.get("QPICK_PROJECT_ROOT"):
+    machines = {"sophie": {"ssh": os.environ.get("QPICK_SOPHIE_HOST", "qwen-sophie"), "port": 8091, "remote_port": 8091},
+                "3060": {"ssh": os.environ.get("QPICK_3060_HOST", "qwen-3060"), "port": 8093, "remote_port": 8091}}
+if selected:
+    machines = {name: item for name, item in machines.items() if name == selected}
+for name, machine in machines.items():
+    if machine.get("endpoint") or not machine.get("ssh"):
+        continue
+    port = machine["port"]
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            print(name + ": tunnel up")
+            continue
+    except OSError:
+        pass
+    result = subprocess.run(["ssh", "-f", "-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                             "-o", "ExitOnForwardFailure=yes", "-L",
+                             "%d:127.0.0.1:%d" % (port, machine["remote_port"]),
+                             *arguments(machine)[1:]], stdin=subprocess.DEVNULL, timeout=25)
+    print(name + (": tunnel opened" if result.returncode == 0 else ": connection failed"))

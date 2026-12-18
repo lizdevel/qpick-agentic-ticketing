@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# qsend: queue tickets for one of the two machines; each works through its own queue,
+# one ticket at a time, in its own worktree and branch. Both can run at once.
+#   qsend sophie PT-0001 PT-0002     ~/liz-dev-qwen       (branch qwen/local-work)
+#   qsend 3060   PT-0003             ~/liz-dev-qwen-3060  (branch qwen/3060-work)
+#   qsend status                     what each machine is doing and what is queued
+#   qsend clear NAME | stop NAME     empty that queue | also stop the ticket in hand
+#   qsend hold NAME                  finish the ticket in hand, then pause (the queue is kept)
+#   qsend resume NAME                lift a hold and work through what is queued
+#   qsend copilot|claude|gemini|codex ID   the same for a helper, in ~/liz-dev-helper-NAME (branch helper/NAME)
+# Results for both land in ~/qwork-out (patch, log, summary.tsv).
+set -euo pipefail
+OUT=${OUT:-$HOME/qwork-out}; mkdir -p "$OUT"; BIN=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
+dir() {
+  if [ -s "$OUT/tree.$1" ]; then sed "s|^~|$HOME|" "$OUT/tree.$1"; return; fi
+  case "$1" in
+    sophie|3060|copilot|claude|gemini|codex) ;;
+    *) python3 -c 'import json,os,sys; sys.exit(0 if sys.argv[1] in json.loads(os.environ.get("QPICK_MACHINES","{}")) else 1)' "$1" || return 1;;
+  esac
+  if [ "${QPICK_LEGACY:-1}" = 0 ]; then printf '%s/worktrees/%s\n' "$OUT" "$1"; return; fi
+  case "$1" in
+    sophie) printf '%s/liz-dev-qwen\n' "$HOME";;
+    3060) printf '%s/liz-dev-qwen-3060\n' "$HOME";;
+    *) printf '%s/liz-dev-helper-%s\n' "$HOME" "$1";;
+  esac
+}
+ALL="$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ.get("QPICK_MACHINES", """{"sophie":{},"3060":{}}"""))))') copilot claude gemini codex"
+export OUT
+alive() { [ -f "$OUT/runner.$1.pid" ] && kill -0 "$(cat "$OUT/runner.$1.pid")" 2>/dev/null; }
+case "${1:-}" in
+  status) for b in $ALL; do
+            h=""; [ -f "$OUT/hold.$b" ] && h=" (on hold)"
+            if alive $b; then s="working on $(cat "$OUT/current.$b" 2>/dev/null || echo '?')"; else s="idle"; fi
+            echo "$b: $s$h; queued: $( [ -f "$OUT/queue.$b" ] && tr '\n' ' ' <"$OUT/queue.$b")"; done;;
+  clear)  dir "${2:-}" >/dev/null || { echo "qsend clear sophie|3060|copilot|claude|gemini|codex" >&2; exit 1; }; : >"$OUT/queue.$2"; echo "cleared $2";;
+  stop)   dir "${2:-}" >/dev/null || { echo "qsend stop NAME" >&2; exit 1; }; : >"$OUT/queue.$2"
+          if alive "$2"; then r=$(cat "$OUT/runner.$2.pid"); pkill -TERM -P "$r" 2>/dev/null; for c in $(pgrep -P "$r"); do pkill -TERM -P "$c"; done; kill "$r"; rm -f "$OUT/runner.$2.pid" "$OUT/current.$2"; echo "stopped $2 (its unfinished ticket is left as it was in $(dir "$2"))"; else echo "$2 was not working"; fi;;
+  halt)   dir "${2:-}" >/dev/null || exit 1
+          if alive "$2"; then
+            runner=$(cat "$OUT/runner.$2.pid")
+            kill -STOP "$runner" 2>/dev/null || exit 1
+            python3 - "$runner" <<'STOPPER'
+import os, signal, subprocess, sys
+def descendants(pid):
+    output = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout
+    for value in output.split():
+        child = int(value)
+        yield from descendants(child)
+        yield child
+runner = int(sys.argv[1])
+for pid in [*descendants(runner), runner]:
+    try:
+        os.kill(pid, signal.SIGTERM)
+        if pid == runner: os.kill(pid, signal.SIGCONT)
+    except ProcessLookupError:
+        pass
+STOPPER
+            rm -f "$OUT/runner.$2.pid" "$OUT/current.$2"
+            echo "stopped $2; queued tickets kept"
+          fi;;
+  hold)   dir "${2:-}" >/dev/null || { echo "qsend hold NAME" >&2; exit 1; }; touch "$OUT/hold.$2"
+          if alive "$2"; then echo "$2 will pause after $(cat "$OUT/current.$2" 2>/dev/null || echo 'the ticket in hand')"; else echo "$2 paused"; fi;;
+  resume) dir "${2:-}" >/dev/null || { echo "qsend resume NAME" >&2; exit 1; }; rm -f "$OUT/hold.$2"
+          [ ! -s "$OUT/queue.$2" ] || python3 "$BIN/qlimits.py" "$OUT" "$2" "$(head -1 "$OUT/queue.$2")" || exit 1
+          [ -s "$OUT/queue.$2" ] || { echo "$2: nothing queued"; exit 0; }
+          exec "$0" "$2" --queued;;
+  *)
+    b=${1:-}; [ -n "$b" ] && dir "$b" >/dev/null || { sed -n '2,8p' "$0"; exit 1; }; shift; [ $# -gt 0 ] || { echo "qsend: no tickets given" >&2; exit 1; }; d=$(dir $b)
+    if [ ! -d "$d" ]; then
+      mkdir -p "$(dirname "$d")"
+      if [ "${QPICK_LEGACY:-1}" = 0 ]; then
+        git -C "$QPICK_PROJECT_ROOT" worktree add -q -b "qpick/$QPICK_PROJECT_KEY/$b" "$d" "${QPICK_BASE_REF:-HEAD}"
+      elif [ -n "${QPICK_MACHINES:-}" ] && [[ "$b" != sophie && "$b" != 3060 && "$b" != claude && "$b" != codex && "$b" != gemini && "$b" != copilot ]]; then
+        git -C "$QPICK_PROJECT_ROOT" worktree add -q -b "qpick/$QPICK_PROJECT_KEY/$b" "$d" "${QPICK_BASE_REF:-HEAD}"
+      else
+        case "$b" in
+          copilot|claude|gemini|codex) git -C "${QPICK_PROJECT_ROOT:-$HOME/liz-dev}" worktree add -q -b "helper/$b" "$d" "${QPICK_BASE_REF:-m2-m3-local}";;
+          *) echo "qsend: $d does not exist; choose a Qwen worktree in qpick" >&2; exit 1;;
+        esac
+      fi
+    fi
+    ids=()
+    if [ "$1" = --queued ]; then shift; else
+    python3 "$BIN/qlimits.py" "$OUT" "$b" || exit 1
+    for id in "$@"; do
+      [[ "$id" =~ ^(PT|NEW)-[0-9]+$ ]] || { echo "invalid ticket: $id" >&2; continue; }
+      duplicate=0
+      for worker in $ALL; do
+        if grep -Fxq -- "$id" "$OUT/queue.$worker" 2>/dev/null ||
+           { alive "$worker" && grep -Fxq -- "$id" "$OUT/current.$worker" 2>/dev/null; }; then
+          duplicate=1; break
+        fi
+      done
+      if [ "$duplicate" = 1 ]; then echo "$id already in Progress"; continue; fi
+      if [ -e "$OUT/$id.log" ]; then
+        mkdir -p "$OUT/undone"
+        ts=$(date +%Y%m%d-%H%M%S)
+        for ext in log patch check state; do
+          [ -e "$OUT/$id.$ext" ] && mv -f "$OUT/$id.$ext" "$OUT/undone/$id.$ts.$ext"
+        done
+      fi
+      if [ "${QPICK_AUTO:-0}" = 1 ]; then touch "$OUT/$id.auto"; else rm -f "$OUT/$id.auto"; fi
+      if [ "${QPICK_MANAGED:-0}" = 1 ] || [ "${QPICK_AUTO:-0}" = 1 ]; then
+        touch "$OUT/$id.managed"
+      else
+        rm -f "$OUT/$id.managed"
+      fi
+      if [ -s "$OUT/use.$b" ]; then cp "$OUT/use.$b" "$OUT/$id.route"; else printf 'default default\n' >"$OUT/$id.route"; fi
+      ids+=("$id")
+    done
+    [ "${#ids[@]}" -gt 0 ] || exit 1
+    set -- "${ids[@]}"
+    if [ "${QPICK_PRIORITY:-0}" = 1 ]; then
+      { printf '%s\n' "$@"; [ ! -f "$OUT/queue.$b" ] || cat "$OUT/queue.$b"; } >"$OUT/queue.$b.priority.$$"
+      mv "$OUT/queue.$b.priority.$$" "$OUT/queue.$b"
+    else
+      printf '%s\n' "$@" >>"$OUT/queue.$b"
+    fi
+    fi
+    if ! alive $b; then
+      QBACKEND=$b OUT="$OUT" nohup bash -c '
+        b=$QBACKEND; q="$OUT/queue.$b"
+        while [ -s "$q" ] && [ ! -f "$OUT/hold.$b" ] && [ ! -f "$OUT/global-hold" ]; do
+          id=$(head -1 "$q")
+          if ! python3 "$(dirname "$0")/qlimits.py" "$OUT" "$b" "$id" >"$OUT/queue-limit.$b"; then break; fi
+          rm -f "$OUT/queue-limit.$b"
+          echo "$id" >"$OUT/current.$b"; tail -n +2 "$q" >"$q.tmp"; mv "$q.tmp" "$q"
+          "$0" "$1" "$id" || echo "worker failed for $id"; rm -f "$OUT/$id.auto" "$OUT/$id.managed"; done; rm -f "$OUT/current.$b" "$OUT/runner.$b.pid"' \
+        "$BIN/qwork" "$d" >>"$OUT/runner.$b.log" 2>&1 &
+      echo $! >"$OUT/runner.$b.pid"
+    fi
+    if [ -f "$OUT/global-hold" ]; then
+      echo "queued for $b (paused: global hold): $*"
+    elif [ -f "$OUT/hold.$b" ]; then
+      echo "queued for $b (paused: $b on hold): $*"
+    else
+      echo "queue ready for $b: $*"
+    fi;;
+esac

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qpick-agentic-ticketing"
+version = "1.0.1"
+description = "QPick Agentic Ticketing — a local terminal control desk for Git projects, multi-model coding workers (Claude, Codex, Gemini, Copilot, local Qwen), worktrees, quotas, and SSH machines."
+readme = "README.md"
+license = {text = "MIT"}
+authors = [
+    {name = "Elizabeth Cholmondeley", email = "liz@liz.dev"},
+]
+requires-python = ">=3.10"
+dependencies = [
+    "windows-curses>=2.3.0; sys_platform == 'win32'",
+]
+
+[project.urls]
+Homepage = "https://github.com/lizdevel/qpick-agentic-ticketing"
+Repository = "https://github.com/lizdevel/qpick-agentic-ticketing"

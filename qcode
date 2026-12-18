@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# qcode: agentic coding with a local Qwen model, in the folder you point it at.
+#   qcode                 work in the current folder
+#   qcode ~/some/worktree work in that folder
+#   qcode DIR "task"      one task, then exit       (extra options go to Qwen Code)
+#   QBACKEND=3060 qcode … use the model on the 3060 box instead of Sophie (the default)
+# It asks before it edits a file or runs a command. The model must be running on that
+# machine (qwen4 start). The files it reads are sent there; keep .env files out of it.
+set -euo pipefail
+if [ -n "${QPICK_MACHINES:-}" ]; then
+  machine=$(python3 - "${QBACKEND:-sophie}" <<'MACHINE'
+import json, os, sys
+item = json.loads(os.environ["QPICK_MACHINES"]).get(sys.argv[1])
+if not item: sys.exit("No qpick machine named " + sys.argv[1])
+print(item["port"], item["remote_port"], item["ssh"] or "-", item.get("model", "qwen4-35b-a3b"), item.get("endpoint") or "-")
+MACHINE
+  )
+  read -r PORT REMOTE_PORT HOSTSSH MODEL ENDPOINT <<<"$machine"
+else
+  REMOTE_PORT=8091; MODEL=qwen4-35b-a3b; ENDPOINT=-
+  case "${QBACKEND:-sophie}" in
+    sophie) PORT=8091; HOSTSSH=${QPICK_SOPHIE_HOST:-qwen-sophie};;
+    3060) PORT=8093; HOSTSSH=${QPICK_3060_HOST:-qwen-3060};;
+    *) exit 1;;
+  esac
+fi
+if [ -d "${1:-}" ]; then cd "$1"; shift; fi
+ok() { curl -s -m 5 -o /dev/null "http://127.0.0.1:$PORT/health"; case $? in 0|28) return 0;; *) return 1;; esac; }   # 28 = no reply in time: up but busy
+if [ "$ENDPOINT" = - ] && ! ok; then
+  echo "qcode: opening a tunnel to ${QBACKEND:-sophie}"
+  ssh -f -N -o ExitOnForwardFailure=yes -o ConnectTimeout=15 -L "$PORT:127.0.0.1:$REMOTE_PORT" "$HOSTSSH" || { echo "qcode: cannot reach ${QBACKEND:-sophie}" >&2; exit 1; }
+  sleep 1; ok || { echo "qcode: ${QBACKEND:-sophie} answers but the model is not running there. On that machine: CTX=65536 qwen4 start" >&2; exit 1; }
+fi
+# fast mode (QFAST=1): thinking off, sent with every request (checked: chat_template_kwargs.enable_thinking=false reaches the server)
+# fast mode (QFAST=1) and autocompact (QAUTOCOMPACT=percent) go in a settings file Qwen Code reads as system settings
+QS="${TMPDIR:-/tmp}/qcode-run.$$.json"   # the sandbox lets it write only in the temp folders
+python3 - "$QS" <<'PY'
+import json, os, sys
+d = {}
+if os.environ.get("QFAST") == "1": d["model"] = {"generationConfig": {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}}
+p = os.environ.get("QAUTOCOMPACT", "")
+if p.isdigit(): d["context"] = {"autoCompactThreshold": int(p) / 100}
+json.dump(d, open(sys.argv[1], "w"))
+PY
+export QWEN_CODE_SYSTEM_SETTINGS_PATH="$QS"; ( sleep 30; rm -f "$QS" ) >/dev/null 2>&1 &
+[ "$ENDPOINT" != - ] || ENDPOINT="http://127.0.0.1:$PORT/v1"
+export OPENAI_BASE_URL="$ENDPOINT" OPENAI_API_KEY=local OPENAI_MODEL="$MODEL"
+echo "qcode: working in $PWD on ${QBACKEND:-sophie}"
+QWEN_BIN="${QPICK_QWEN_BIN:-$HOME/.local/share/qwen-code/node_modules/.bin/qwen}"
+if [ ! -x "$QWEN_BIN" ]; then QWEN_BIN=$(command -v qwen) || { echo "Install Qwen Code or set QPICK_QWEN_BIN" >&2; exit 1; }; fi
+exec "$QWEN_BIN" "$@"

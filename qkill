@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# qkill: stop every Qwen coding session on this machine (qcode, qwork, qpick)
+# except the ones started from the shell you run it in.
+#   qkill        stop them        qkill -n     only list what would be stopped
+# It does not stop the model server (that is: qwen4 stop).
+set -uo pipefail
+me=$PPID
+from_me() { local p=$1; while [ -n "$p" ] && [ "$p" -gt 1 ]; do [ "$p" = "$me" ] && return 0; p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); done; return 1; }
+n=0
+# only processes that ARE one of the tools (a word of the command line is the tool's own path); never a
+# shell that merely mentions one in a longer script, and never the wrapper that called this
+for pid in $(ps -u "$(id -u)" -o pid=,args= | awk '$2 ~ /^(\/bin\/)?zsh$/ && $3 ~ /^-/ {next} { for (i = 2; i <= NF; i++) if ($i ~ /(qwen-code\/node_modules\/\.bin\/qwen|\/bin\/(qwork|qpick|qcode|qsend))$/) { print $1; break } }'); do
+  [ "$pid" = "$$" ] && continue; from_me "$pid" && continue
+  echo "$pid  $(ps -o args= -p "$pid" 2>/dev/null | cut -c1-90)"; n=$((n+1))
+  [ "${1:-}" = -n ] || kill "$pid" 2>/dev/null
+done
+[ "${1:-}" = -n ] && echo "$n would be stopped" || echo "$n stopped"

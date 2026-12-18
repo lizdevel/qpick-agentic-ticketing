@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""qtick: record Qwen's work in the ticket files of a worktree (nothing is committed).
+  qtick note DIR TEXT ID...   append TEXT to each ticket's refinement note
+  qtick done DIR TEXT ID...   the same, and set the status to done
+Only the rows named change; the files are otherwise rewritten byte for byte."""
+import csv, glob, io, sys
+if len(sys.argv) < 5 or sys.argv[1] not in ("note", "done"): sys.exit(__doc__)
+mode, d, text, ids = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4:])
+found = set()
+for f in sorted(glob.glob(d + "/docs/programme/tickets/*.csv")):
+    raw = open(f, newline="").read(); rows = list(csv.reader(io.StringIO(raw, newline="")))
+    if not rows: continue
+    h = rows[0]; hit = False
+    try: ti, si, ni = h.index("ticket"), h.index("status"), h.index("refinement_note")
+    except ValueError: continue
+    for r in rows[1:]:
+        if len(r) > max(ti, si, ni) and r[ti] in ids:
+            found.add(r[ti]); hit = True
+            if text not in r[ni]: r[ni] = (r[ni] + " " + text).strip()
+            if mode == "done": r[si] = "done"
+    if hit:
+        o = io.StringIO(newline=""); csv.writer(o, lineterminator="\n").writerows(rows); open(f, "w", newline="").write(o.getvalue())
+for t in sorted(ids): print("%s  %s" % (t, ("ticked off as done" if mode == "done" else "noted") if t in found else "NOT FOUND in the ticket files"))

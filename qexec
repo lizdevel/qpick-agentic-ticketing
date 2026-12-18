@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""qexec: Qwen works out shell commands for a task and runs them on Sophie or the 3060, one step at a time.
+   qwen exec sophie|3060 "check why the disk is filling"      (-y runs commands that need no sudo without asking)
+   qwen exec sophie --with 3060 "task"    the 3060's model does the thinking, the commands run on Sophie (and the reverse)
+Either model may also run a step on the OTHER machine (it names it per step) or put a question to the other machine's model.
+Every command is shown first: y run it | n skip it | e edit it | q stop. A command with sudo always asks, and
+runs in a real terminal on that machine so YOU type the password; Qwen never sees or types one."""
+import json, os, re, subprocess, sys, urllib.request
+TH = os.environ.get("QTHINK", "off")
+A = sys.argv[1:]; auto = "-y" in A; A = [a for a in A if a != "-y"]
+brain = None
+if "--with" in A:
+    i = A.index("--with"); brain = A[i + 1] if i + 1 < len(A) else None; del A[i:i + 2]
+if len(A) < 2 or A[0] not in ("sophie", "3060"): sys.exit(__doc__)
+m, task = A[0], " ".join(A[1:])
+HOSTS = {"sophie": os.environ.get("QPICK_SOPHIE_HOST", "qwen-sophie"), "3060": os.environ.get("QPICK_3060_HOST", "qwen-3060")}; PORTS = {"sophie": 8091, "3060": 8093}
+brain = brain or m
+if brain not in HOSTS: sys.exit(__doc__)
+OTHER = "3060" if m == "sophie" else "sophie"
+RULESALL = {"sophie": "Never touch /var/www, ~/polread, ~/liz-dev-mvp, ~/liz-dev-demo-app or ~/backup_19dec.zip. Put bulky files on /SSD or /1TB only if they are not secrets.",
+         "3060": "Only clear caches; never delete or move anything in /home/ecm/ai or other AI work. The login shell is fish, so wrap commands as: bash -c '...'. The GPU is busy with training; do not start models."}
+RULES = " ".join("On %s: %s" % (k, v) for k, v in RULESALL.items())
+# things that are never run, whatever the model says or you answer
+NEVER = re.compile(r"(\brm\s+(-\w*\s+)*(/|~|\$HOME|/\*)(\s|$)|\bmkfs|\bdd\s+.*\bof=/dev/|:\(\)\s*\{|>\s*/dev/sd|\bchmod\s+-R\s+\d+\s+/(\s|$)|\bshutdown\b|\breboot\b|\bpoweroff\b|\bgit\s+push\b.*(-f|--force)|/var/www|polread|liz-dev-mvp|liz-dev-demo-app|backup_19dec|\.ssh/|\bpasswd\b|echo\s+.*\|\s*sudo\s+-S|sudo\s+-S)", re.I)
+SYS = ("You run shell commands on a Linux server to do the user's task. Reply with ONLY a JSON object: "
+       '{"say": "one sentence on what this step does", "cmd": "ONE shell command"} or {"done": "short plain summary"} when finished. '
+       "Add \"on\": \"sophie\" or \"on\": \"3060\" to run a step on a machine other than the default (" + m + "). To consult the other machine's model instead of running anything, reply {\"ask\": \"sophie or 3060\", \"q\": \"question\"}. One command per step, read-only wherever possible, no interactive programs, no passwords. If a step needs root, prefix it with sudo; "
+       "the human types the password. " + RULES)
+msgs = [{"role": "system", "content": SYS}, {"role": "user", "content": "Task: " + task + "\nMachine: " + m}]
+def model(who=None, messages=None, tokens=600):
+    b = json.dumps({"model": "qwen4-35b-a3b", "messages": messages or msgs, "max_tokens": tokens if TH == "off" else max(tokens, 4000), **({} if TH == "on" else {"reasoning_effort": TH}), "temperature": 0.2}).encode()
+    r = json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/v1/chat/completions" % PORTS[who or brain], b, {"Content-Type": "application/json"}), timeout=900))
+    t = r["choices"][0]["message"].get("content") or ""
+    j = re.search(r"\{.*\}", t, re.S)
+    return t, (json.loads(j.group(0)) if j else {})
+def run(cmd, sudo, host):
+    full = ["ssh", "-t" if sudo else "-T", host, "bash", "-lc", __import__("shlex").quote(cmd)]
+    if sudo: return subprocess.call(full), ""      # real terminal: the password prompt is yours
+    try: p = subprocess.run(full, capture_output=True, text=True, timeout=CMDT)
+    except subprocess.TimeoutExpired: print("    stopped: ran longer than %ds (QEXEC_TIMEOUT)" % CMDT); return 124, "TIMED OUT after %d seconds" % CMDT
+    out = (p.stdout + p.stderr)
+    print(out[-4000:], end="" if out.endswith("\n") else "\n"); return p.returncode, out[-3000:]
+STEPS = int(os.environ.get("QEXEC_STEPS", "12")); CMDT = int(os.environ.get("QEXEC_TIMEOUT", "600"))
+for step in range(1, STEPS + 1):
+    try: raw, j = model()
+    except Exception as e: sys.exit("qexec: no answer from %s's model (%s). Is it running?" % (m, e))
+    if "done" in j: print("\ndone: %s" % j["done"]); break
+    if j.get("ask") in HOSTS and j.get("q"):   # one model consults the other
+        print("\n[%d] %s's model is asking %s's model: %s" % (step, brain, j["ask"], j["q"][:300]))
+        try: ans = model(j["ask"], [{"role": "user", "content": j["q"]}], 500)[0]
+        except Exception as e: ans = "no answer: %s" % e
+        print("    answer: %s" % ans[:600]); msgs += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Answer from the %s model: %s" % (j["ask"], ans)}]; continue
+    tgt = j.get("on") if j.get("on") in HOSTS else m; host = HOSTS[tgt]
+    cmd = (j.get("cmd") or "").strip()
+    if not cmd: msgs += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Reply with the JSON object only."}]; continue
+    sudo = bool(re.search(r"(^|[;&|(]\s*|\s)sudo\b", cmd))
+    print("\n[%d] on %s: %s\n    $ %s%s" % (step, tgt, j.get("say", ""), cmd, "    (needs sudo: you type the password)" if sudo else ""))
+    if NEVER.search(cmd):
+        print("    refused: this command is on the never-run list"); res = "REFUSED: not allowed. Choose a safer way."
+    else:
+        a = "y" if (auto and not sudo) else (input("    run? [y/n/e/q] ").strip().lower() or "n")
+        if a == "q": break
+        if a == "e": cmd = input("    edit: ").strip() or cmd; sudo = "sudo" in cmd; a = "n" if NEVER.search(cmd) else "y"
+        if a == "y": rc, out = run(cmd, sudo, host); res = "exit %d\n%s" % (rc, out or "(sudo ran in the terminal; output not captured)")
+        else: res = "SKIPPED by the human. Try another way or finish."
+    msgs += [{"role": "assistant", "content": raw}, {"role": "user", "content": res}]
+else: print("stopped after %d steps (raise it with QEXEC_STEPS, or in qpick: limit steps N)" % STEPS)
