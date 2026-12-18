@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Exercise desk state and Git collection without provider calls."""
 import ast
+import curses
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +50,26 @@ with tempfile.TemporaryDirectory(prefix="qpick-check-") as directory:
                   and any(isinstance(target, ast.Name) and target.id == "HEALTH" for target in node.targets))
     subprocess.run(["sh", "-n"], input=health, text=True, check=True)
     subprocess.run(["bash", "-n", str(ROOT / "qwork")], check=True)
+    ask_node = next(node for node in source_tree.body if isinstance(node, ast.FunctionDef) and node.name == "ask_line")
+    ask_scope = {"curses": curses, "sys": sys, "textwrap": textwrap, "C": {"dlg": 0, "dlg_hdr": 0, "key": 0},
+                 "UTF": False, "SYM": {"pick": ">"}, "tick": lambda: 100,
+                 "_read_esc_or_paste": lambda screen: None, "paste_from_clipboard": lambda: "pasted text"}
+    exec(compile(ast.Module(body=[ask_node], type_ignores=[]), "qpick-ask-line", "exec"), ask_scope)
+
+    class AskScreen:
+        def __init__(self, keys):
+            self.keys = iter(keys)
+        def timeout(self, _value): pass
+        def getmaxyx(self): return 24, 80
+        def addnstr(self, *_args): pass
+        def refresh(self): pass
+        def get_wch(self): return next(self.keys)
+        def clear(self): pass
+
+    ask = ask_scope["ask_line"]
+    assert ask(AskScreen(["answer", "\n"]), "Question") == "answer"
+    assert ask(AskScreen(["\x1b"]), "Question") is None
+    assert ask(AskScreen(["\x16", "\n"]), "Question") == "pasted text"
 
     source, merge = base / "source", base / "merge"
     source.mkdir()
@@ -82,5 +104,7 @@ with tempfile.TemporaryDirectory(prefix="qpick-check-") as directory:
     subprocess.run([str(ROOT / "qsend"), "codex", "PT-1002"], check=True,
                    env=dict(env, QPICK_PRIORITY="1"), capture_output=True)
     assert (out / "queue.codex").read_text().split() == ["PT-1002", "PT-1003"]
+    subprocess.run([str(ROOT / "qsend"), "copilot", "PT-1001"], check=True, env=env, capture_output=True)
+    assert (out / "queue.copilot").read_text().split() == ["PT-1001"]
 
-print("Quota reset and override, handover lifecycle, API accounting, merge isolation, and P0 queue order passed")
+print("Quota, queue, Copilot, and ask-dialog input checks passed")

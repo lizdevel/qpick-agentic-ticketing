@@ -3650,7 +3650,7 @@ def mute_machine(m):
 
 def active_helpers():
     allowed = set(auto_cfg().get("workers", []))
-    return [b for b in HELPERS if (b in allowed and not worker_unavailable(b)) or wstate(b)["alive"] or wstate(b)["queue"]]
+    return [b for b in HELPERS if b in allowed or wstate(b)["alive"] or wstate(b)["queue"]]
 
 def active_workers():
     allowed = set(auto_cfg().get("workers", []))
@@ -4346,23 +4346,23 @@ def ask_line(scr, prompt, default=""):
             except curses.error: pass
             scr.refresh()
             c = scr.get_wch()
-            if c in (curses.KEY_ENTER, 10, 13): return txt.strip() or default
-            if c == 27:
+            if c in (curses.KEY_ENTER, "\n", "\r", 10, 13): return txt.strip() or default
+            if c in (27, "\x1b"):
                 pasted = _read_esc_or_paste(scr)
                 if pasted is None:
                     return None
                 if pasted:
                     txt += " ".join(pasted.replace("\r", "\n").splitlines())
                 continue
-            if c == 22:
+            if c in (22, "\x16"):
                 pasted = paste_from_clipboard()
                 if pasted:
                     txt += " ".join(pasted.replace("\r", "\n").splitlines())
                 continue
-            if c in (3, 21):
+            if c in (3, "\x03", 21, "\x15"):
                 txt = ""
                 continue
-            if c in (curses.KEY_BACKSPACE, 127, 8): txt = txt[:-1]
+            if c in (curses.KEY_BACKSPACE, "\x7f", "\x08", 127, 8): txt = txt[:-1]
             elif isinstance(c, str):
                 if c.isprintable() and len(txt) < 8192: txt += c
             elif 32 <= c < 127 and len(txt) < 8192: txt += chr(c)
@@ -5115,7 +5115,7 @@ def control_menu(scr):
             options = dict(OV); OV.clear()
             FILT[0] = None
             BACK["Control"] = 0
-            bg(lambda tickets, opts: (OV.update(opts), send(worker, tickets), OV.clear()), ids, options)
+            bg(send_background, worker, ids, options)
             return "sending %d tickets to %s" % (len(ids), worker)
         if action == 5: return "model saved" if pick_model(scr, worker) else "cancelled"
         if action == 6: return helper_profiles_menu(scr)
@@ -5777,6 +5777,13 @@ def send(target, ids, managed=False):
         normal = [ticket for ticket in t if ticket not in p0]
         if urgent: sh(common + ["QPICK_PRIORITY=1", os.path.join(BIN, "qsend"), m] + urgent, m)
         if normal: sh(common + [os.path.join(BIN, "qsend"), m] + normal, m)
+
+def send_background(target, tickets, options):
+    OV.update(options)
+    try:
+        send(target, tickets)
+    finally:
+        OV.clear()
 
 HELP_KEYS = """KEYS (h or ? shows this (on Control, type: help); q quits except while typing; Ctrl-Q always)
 Everywhere
@@ -7589,7 +7596,12 @@ def ui(scr, rows):
         elif name == "Helpers":
             vis_h = active_helpers()
             helper_col_count = min(len(vis_h), w // 35)
-            helpers_columns = len(vis_h) > 1 and helper_col_count > 0 and h >= 19
+            put(6, 0, "Helper quotas · checked %s · $ refresh" %
+                (time.strftime("%H:%M", time.localtime(QUOTA["t"])) if QUOTA["t"] else "not yet"),
+                C["info"] | curses.A_BOLD)
+            quota_count = put_quota_lines(put, 7, w, max_lines=6)
+            content_top = 8 + quota_count
+            helpers_columns = len(vis_h) > 1 and helper_col_count > 0 and h >= 19 + quota_count
             helper_page_start = (min((hsel // helper_col_count) * helper_col_count,
                                      len(vis_h) - helper_col_count) if helpers_columns else hsel)
             helper_columns = vis_h[helper_page_start:helper_page_start + helper_col_count] if helpers_columns else []
@@ -7615,17 +7627,17 @@ def ui(scr, rows):
                     selected = b == vis_h[hsel]
                     helper_index = helper_page_start + ci + 1
                     column_header = ("%d · %s%s" % (helper_index, b, "  < selected" if selected else "")).ljust(max(1, width - 2))
-                    panel_header(put, 7, x, width-2, column_header, selected)
-                    panel_header(put, 9, x, width-2, "Model · " + model)
-                    cput(10, "Effort: %s  Runner: %s" % (effort, "hold" if st["hold"] else "running" if st["alive"] else "stopped"))
-                    cput(11, "Working: " + (st["cur"] or "idle"))
-                    cput(12, "Queue  : %d  %s" % (len(st["queue"]), " ".join(st["queue"][:3]) or "nothing"))
+                    panel_header(put, content_top, x, width-2, column_header, selected)
+                    panel_header(put, content_top + 2, x, width-2, "Model · " + model)
+                    cput(content_top + 3, "Effort: %s  Runner: %s" % (effort, "hold" if st["hold"] else "running" if st["alive"] else "stopped"))
+                    cput(content_top + 4, "Working: " + (st["cur"] or "idle"))
+                    cput(content_top + 5, "Queue  : %d  %s" % (len(st["queue"]), " ".join(st["queue"][:3]) or "nothing"))
                     context, near_limit = context_status(b, st["cur"])
-                    cput(13, "Context: " + context, C["warn"] if near_limit else 0)
-                    panel_header(put, 14, x, width-2, "Logs and activity")
-                    column_logs(x, 15, width, b, st["cur"], bottom, back=BACK.get(name,0) if selected else None)
+                    cput(content_top + 6, "Context: " + context, C["warn"] if near_limit else 0)
+                    panel_header(put, content_top + 7, x, width-2, "Logs and activity")
+                    column_logs(x, content_top + 8, width, b, st["cur"], bottom, back=BACK.get(name,0) if selected else None)
                     if ci < len(helper_columns) - 1:
-                        for row in range(7, bottom):
+                        for row in range(content_top, bottom):
                             put(row, (ci + 1) * cw - 1, "|", C["tabs"] | curses.A_DIM)
             else:
                 hsel = max(0, min(hsel, len(vis_h) - 1))
@@ -7634,7 +7646,7 @@ def ui(scr, rows):
                 visible_helpers = vis_h[helper_list_start:helper_list_start + helper_list_rows]
                 put(5, 0, "%d active helpers · showing %d-%d · selected %d · Up/Down switches"
                     % (len(vis_h), helper_list_start + 1, helper_list_start + len(visible_helpers), hsel + 1), C["info"] | curses.A_BOLD)
-                grid = DeskTable(put, 6, w, [("Helper",9,0), ("Runner",8,0), ("In hand",9,49), ("Queue",5,55),
+                grid = DeskTable(put, content_top, w, [("Helper",9,0), ("Runner",8,0), ("In hand",9,49), ("Queue",5,55),
                     ("Effort",8,72), ("Trace",6,85)], "Model")
                 for i, b in enumerate(visible_helpers):
                     try: u = open(os.path.join(OUT, "use." + b)).read().split()
@@ -7647,7 +7659,7 @@ def ui(scr, rows):
                 selected = vis_h[hsel]
                 status, near_limit = context_status(selected, wstate(selected)["cur"])
                 active_ticket = wstate(selected)["cur"]
-                hy = 9 + len(visible_helpers)
+                hy = content_top + 3 + len(visible_helpers)
                 draw_section(put, hy, w, f"Selected · {selected}", "Y context")
                 hy += 1
                 desc = {"copilot": "Copilot: docs & fast edits. Reviewed by Claude before done.",
@@ -7662,10 +7674,6 @@ def ui(scr, rows):
                 if nearing:
                     put(hy, 1, "Near compaction: " + ", ".join(nearing), C["warn"] | curses.A_BOLD); hy += 1
                 hy += 1
-                draw_section(put, hy, w, "Helper Quotas", "checked %s · $ refresh" % (time.strftime("%H:%M", time.localtime(QUOTA["t"])) if QUOTA["t"] else "not yet"))
-                hy += 1
-                put_quota_lines(put, hy, w)
-                hy += min(6, len(QUOTA["lines"])) + 1
                 if h - NBAR[0] - hy >= 4:
                     draw_section(put, hy, w, "Recent Activity · " + selected)
                     loglines(hy + 1, h - NBAR[0], only=selected, back=BACK.get(name, 0))
@@ -8954,7 +8962,7 @@ def ui(scr, rows):
                             marked.clear()
                             note = "Sending selected tickets as one session"
                             continue
-                        o_ = dict(OV); OV.clear(); bg(lambda tg, ii, oo: (OV.update(oo), send(tg, ii), OV.clear()), target, ids, o_); marked.clear(); note = "sent %d to %s%s" % (len(ids), target, " with instructions" if extra.strip() else "")
+                        o_ = dict(OV); OV.clear(); bg(send_background, target, ids, o_); marked.clear(); note = "sent %d to %s%s" % (len(ids), target, " with instructions" if extra.strip() else "")
                 scr.timeout(tick())
             elif k == ord("O") and shown:
                 ids = [r["ticket"] for r in rows if r["ticket"] in marked] or [shown[cur]["ticket"]]
@@ -9087,7 +9095,7 @@ def ui(scr, rows):
                     elif h_act == "send":
                         ids = (ask_line(scr, "send which tickets to " + b) or "").upper().replace(",", " ").split()
                         if ids and pick_model(scr, b):
-                            o_ = dict(OV); OV.clear(); bg(lambda ii, oo: (OV.update(oo), send(b, ii), OV.clear()), ids, o_)
+                            o_ = dict(OV); OV.clear(); bg(send_background, b, ids, o_)
                             note = "sent %d to %s" % (len(ids), b)
                     elif h_act == "model":
                         if pick_model(scr, b): note = "%s model and effort saved" % b
@@ -9125,7 +9133,7 @@ def ui(scr, rows):
                 if pick_model(scr, b): note = "%s model and effort saved" % b
             elif k == ord("a"):
                 ids = (ask_line(scr, "send which tickets to " + b) or "").upper().replace(",", " ").split()
-                if ids and pick_model(scr, b): o_ = dict(OV); OV.clear(); bg(lambda ii, oo: (OV.update(oo), send(b, ii), OV.clear()), ids, o_); note = "sent %d to %s" % (len(ids), b)
+                if ids and pick_model(scr, b): o_ = dict(OV); OV.clear(); bg(send_background, b, ids, o_); note = "sent %d to %s" % (len(ids), b)
             elif k == ord("s"): bg(sh, [os.path.join(BIN, "qsend"), "resume", b]); note = "resuming " + b
             elif k == ord("p"): bg(sh, [os.path.join(BIN, "qsend"), "hold", b]); note = b + " stops after the ticket in hand"
             elif k == ord("x"): bg(sh, [os.path.join(BIN, "qsend"), "stop", b]); note = "stopping " + b
@@ -9506,6 +9514,17 @@ if __name__ == "__main__":
             start = time.monotonic()
             colours()
             scr.bkgd(" ", C["base"])
+            bg_fill = 0
+            # A same-colour glyph forces themed background paints that curses may optimize away as blank clears.
+            try:
+                base_bg = curses.pair_content(curses.pair_number(C["base"]))[1]
+                used_pairs = {curses.pair_number(attr) for attr in C.values()}
+                fill_pair = next(pair for pair in range(1, curses.COLOR_PAIRS) if pair not in used_pairs)
+                if base_bg >= 0:
+                    curses.init_pair(fill_pair, base_bg, base_bg)
+                    bg_fill = curses.color_pair(fill_pair)
+            except (curses.error, StopIteration):
+                pass
             scr.timeout(100)
             TL = "┌─┐│└┘" if UTF else "+-+|++"
             spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if UTF else "|/-\\"
@@ -9523,12 +9542,20 @@ if __name__ == "__main__":
             while time.monotonic() - start < 2 or (not all(BOOT.values()) and time.monotonic() - start < 12):
                 h, w = scr.getmaxyx()
                 scr.erase()
+                if bg_fill:
+                    try:
+                        for y in range(h):
+                            scr.addnstr(y, 0, "." * max(0, w - 1), max(0, w - 1), bg_fill)
+                            if y < h - 1:
+                                scr.addch(y, w - 1, ".", bg_fill)
+                    except curses.error:
+                        pass
                 done_cnt = sum(BOOT.values())
                 tot_cnt = max(1, len(BOOT))
                 pct = 100 * done_cnt // tot_cnt if BOOT else 100
                 pending = next((name for name, done in BOOT.items() if not done), "Ready")
-                bw = min(56, max(32, w - 6))
-                bar_w = max(10, min(28, bw - 12))
+                bw = min(56, w - 2)
+                bar_w = max(2, min(28, bw - 9))
                 marks = bar_w * done_cnt // tot_cnt if BOOT else bar_w
                 bar = fill_ch * marks + empty_ch * (bar_w - marks)
                 box_lines = [
@@ -9545,6 +9572,17 @@ if __name__ == "__main__":
                     ("", C["base"]),
                     ("Press any key to skip", C["base"] | curses.A_DIM),
                 ]
+                if w < 34 or h < len(box_lines) + 2:
+                    compact_lines = [
+                        ("QPick Control Desk  ·  v" + qui.VERSION, C["info"] | curses.A_BOLD),
+                        ("Project: " + PROJECT["name"], C["ok"] | curses.A_BOLD),
+                        (f"[{bar}] {pct:3d}%", C["tabs"]),
+                        (f"{spin[tick_i % len(spin)]} {pending}", C["base"]),
+                        ("Press any key to skip", C["base"] | curses.A_DIM),
+                    ]
+                    box_lines = compact_lines if h >= len(compact_lines) + 2 else [
+                        compact_lines[0], compact_lines[2], compact_lines[3], compact_lines[4]
+                    ]
                 bh = len(box_lines) + 2
                 y0 = max(0, (h - bh) // 2)
                 x0 = max(0, (w - bw) // 2)

@@ -431,13 +431,17 @@ def setup_demo_env(tmp_dir: Path, theme: str = "obsidian"):
     return cfg_path
 
 
-def run_pty_capture(cfg_path: Path, keys: list[tuple[float, bytes]], wait_after=0.9, rows=34, cols=118) -> TermBuffer:
+def run_pty_capture(cfg_path: Path, keys: list[tuple[float, bytes]], wait_after=0.9,
+                    rows=34, cols=118, offline=True) -> TermBuffer:
     term = TermBuffer(rows=rows, cols=cols)
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"
         os.environ["COLORTERM"] = "truecolor"
-        os.environ["QPICK_OFFLINE"] = "1"
+        if offline:
+            os.environ["QPICK_OFFLINE"] = "1"
+        else:
+            os.environ.pop("QPICK_OFFLINE", None)
         os.environ["QPICK_BG_APP"] = "1"
         os.environ["QPICK_CONFIG"] = str(cfg_path)
         os.execvp("python3", ["python3", str(ROOT / "qpick"), "--project", "demo-app"])
