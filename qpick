@@ -2129,7 +2129,7 @@ def helper_model(worker):
         values = []
     return (values + ["default"])[0]
 
-def interactive_ticket(scr, worker, ids, unsandboxed=False):
+def interactive_ticket(scr, worker, ids, unsandboxed=False, perm_mode=None):
     if worker == "shell":
         lbl = ", ".join(ids)
         if sys.platform == "win32":
@@ -2154,40 +2154,116 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False):
     settings = qhelper.profile(OUT, worker, model)
     guidance = qhelper.instructions(root, worker, settings)
     if guidance: prompt += "\n\nProject instructions:\n" + guidance
-    if unsandboxed:
-        commands = {
-            "claude": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--dangerously-skip-permissions"],
-            "codex": [cli_bin("codex"), "-s", "danger-full-access", "-a", "never"],
-            "copilot": [cli_bin("copilot"), "--allow-all"],
-            "gemini": [cli_bin("gemini"), "--mode", "auto"],
-        }
-    else:
-        commands = {
-            "claude": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude")],
-            "codex": [cli_bin("codex"), "-s", "workspace-write", "-a", "on-request"],
-            "copilot": [cli_bin("copilot")],
-            "gemini": [cli_bin("gemini"), "--sandbox"],
-        }
-    argv = commands.get(worker)
+    perm = perm_mode or ("full" if unsandboxed else permissions_for(worker))
+    commands = {
+        "claude": {
+            "full": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--dangerously-skip-permissions"],
+            "ask": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--permission-mode", "default"],
+            "edits": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--permission-mode", "acceptEdits"],
+            "read-only": ["env", "-u", "ANTHROPIC_API_KEY", cli_bin("claude"), "--permission-mode", "plan"],
+        },
+        "codex": {
+            "full": [cli_bin("codex"), "-s", "danger-full-access", "-a", "never"],
+            "ask": [cli_bin("codex"), "-s", "workspace-write", "-a", "on-request"],
+            "edits": [cli_bin("codex"), "-s", "workspace-write", "-a", "never"],
+            "read-only": [cli_bin("codex"), "-s", "read-only", "-a", "never"],
+        },
+        "copilot": {
+            "full": [cli_bin("copilot"), "--allow-all"],
+            "edits": [cli_bin("copilot"), "--allow-tool", "write"],
+            "ask": [cli_bin("copilot")],
+            "read-only": [cli_bin("copilot")],
+        },
+        "gemini": {
+            "full": [cli_bin("gemini"), "--mode", "auto", "--dangerously-skip-permissions"],
+            "ask": [cli_bin("gemini"), "--mode", "accept-edits"],
+            "edits": [cli_bin("gemini"), "--mode", "accept-edits", "--sandbox"],
+            "read-only": [cli_bin("gemini"), "--mode", "plan", "--sandbox"],
+        },
+    }
     if worker in M:
-        perm = "full" if unsandboxed else permissions_for(worker)
         approval = {"full": "yolo", "ask": "default", "edits": "auto-edit", "read-only": "plan"}.get(perm, "yolo")
         argv = ["env", "QBACKEND=" + worker, os.path.join(BIN, "qcode"), root, "--approval-mode", approval, "-i"]
-    elif worker == "claude" and settings["instructions"] != "native":
-        argv += ["--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"]
-    elif worker == "codex" and not settings["agents"]:
-        argv += ["-c", "project_doc_max_bytes=0"]
-    if model != "default" and worker in ("claude", "codex", "gemini"):
-        argv += ["--model", model]
+    else:
+        argv = list(commands.get(worker, {}).get(perm) or commands.get(worker, {}).get("full", []))
+        if worker == "claude" and settings["instructions"] != "native":
+            argv += ["--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"]
+        elif worker == "codex" and not settings["agents"]:
+            argv += ["-c", "project_doc_max_bytes=0"]
+        if model != "default" and worker in ("claude", "codex", "gemini", "copilot"):
+            argv += ["--model", model]
     if worker == "gemini":
         argv += ["-i=" + prompt]
     elif worker == "copilot":
         argv += ["-i", prompt]
     else:
         argv += [prompt]
+    meta = {"interactive_worker": worker, "interactive_ids": list(ids)}
     FG.append((["sh", "-c", 'cd "$1" && shift && exec "$@"', "qpick", root, *argv],
-               f"Interactive{' (unsandboxed)' if unsandboxed else ''} {worker} · {', '.join(ids)}"))
-    return f"Opening {worker}" + (" (unsandboxed)" if unsandboxed else "")
+               f"Interactive ({perm}) {worker} · {', '.join(ids)}", meta))
+    return f"Opening {worker} ({perm})"
+
+def interactive_session_dialog(scr, worker, ids, stop_active=False):
+    stop_bg = bool(stop_active)
+    while True:
+        perm = permissions_for(worker)
+        cur_model = (M[worker].get("model") or "default") if worker in M else helper_model(worker)
+        opts = [
+            f"▶ Start interactive session now ({worker} · {cur_model} · {perm})",
+            f"Permission mode: {perm}  (change: full / ask / edits / read-only)",
+            f"Model: {cur_model}  (change model for {worker})",
+        ]
+        if stop_active:
+            opts.append(("[x] " if stop_bg else "[ ] ") + "Stop background worker before entering")
+        opts += ["Open interactive terminal shell instead", "Cancel"]
+        ci = pick_list(scr, f"Interactive mode · {', '.join(ids)} ({worker})", opts)
+        if ci is None or ci == len(opts) - 1:
+            return "cancelled"
+        if ci == 0:
+            if stop_active and stop_bg and wstate(worker)["cur"] in ids:
+                cur_t = wstate(worker)["cur"]
+                qartifacts.checkpoint(OUT, qlimits.selected_model(OUT, worker, cur_t), cur_t,
+                                      "Paused for operator interactive session. Edits may remain in worktree.")
+                sh([os.path.join(BIN, "qsend"), "halt", worker], who=worker)
+                time.sleep(0.2)
+            return interactive_ticket(scr, worker, ids, unsandboxed=(perm == "full"), perm_mode=perm)
+        if ci == 1:
+            pm_opts = [
+                "full (unattended commands and file access)",
+                "ask (interactive tool approvals)",
+                "edits (file edits, no shell tools)",
+                "read-only",
+            ]
+            pj = pick_list(scr, f"{worker} permission mode", pm_opts)
+            if pj is not None:
+                ac = auto_cfg()
+                ac["permissions"][worker] = ["full", "ask", "edits", "read-only"][pj]
+                auto_save(ac)
+        elif ci == 2:
+            if worker in CHOICES:
+                pick_model(scr, worker)
+            elif worker == "copilot":
+                cm_opts = ["default", "claude-sonnet-4", "gpt-5", "o4-mini", "type a name..."]
+                mi = pick_list(scr, "copilot model", cm_opts)
+                if mi is not None:
+                    mv = ask_line(scr, "copilot model name", cur_model) if mi == len(cm_opts) - 1 else cm_opts[mi]
+                    if mv and mv.strip():
+                        open(os.path.join(OUT, "use.copilot"), "w").write(mv.strip().split()[0] + " default\n")
+            elif worker in M:
+                mv = ask_line(scr, f"Model ID for {worker}", cur_model)
+                if mv and mv.strip():
+                    mv = mv.strip()
+                    cfg = qproject.read()
+                    ms = cfg.get("projects", {}).get(PROJECT_KEY, {}).get("machines", {})
+                    if worker in ms:
+                        ms[worker]["model"] = mv
+                        qproject.save(cfg)
+                    M[worker]["model"] = mv
+                    os.environ["QPICK_MACHINES"] = json.dumps(M)
+        elif stop_active and ci == 3:
+            stop_bg = not stop_bg
+        else:
+            return interactive_ticket(scr, "shell", ids, unsandboxed=True)
 
 def open_worktree_menu(scr, ticket=None):
     pref = None
@@ -3532,7 +3608,7 @@ def tick(ids):
         sh([os.path.join(BIN, "qtick"), "done", MERGE, "Verified and ticked off by the founder %s." % time.strftime("%-d %b %Y")] + ids)
         open(os.path.join(OUT, "ticked.txt"), "a").write("\n".join(ids) + "\n"); RELOAD[0] = True
 
-RELOAD = [False]; HELPER = ["copilot"]; MAIN = DIR; BASE = os.environ["QPICK_BASE_REF"]
+RELOAD = [False]; REOPEN_INTERACTIVE = [None]; HELPER = ["copilot"]; MAIN = DIR; BASE = os.environ["QPICK_BASE_REF"]
 def git(d, *a, **k): return sh(["git", "-C", d] + list(a), **k)
 
 def commit():
@@ -5800,20 +5876,23 @@ def progress_queue_menu(scr, worker, ticket):
     state = wstate(worker)
     if state["cur"] == ticket:
         selected = pick_list(scr, f"{ticket} · in hand on {worker}", [
+            "Interactive mode (drop into agent session · change permissions & model)",
             "Follow live log (streams as it comes in · Ctrl-C returns)",
             "View ticket details and log", "Message ticket", "Ask for ETA",
             "Resume queue" if state["hold"] else "Pause after this ticket",
             "Stop this ticket and keep the queue"])
         if selected is None: return ""
         if selected == 0:
+            return interactive_session_dialog(scr, worker, [ticket], stop_active=True)
+        if selected == 1:
             log_file = os.path.join(OUT, ticket + ".log")
             FG.append((["sh", "-c", 'touch "$1" && echo "=== Live log for $2 (Ctrl-C returns to QPick) ===" && tail -n 100 -f "$1"',
                         "qpick", log_file, ticket], f"{ticket}: live log (Ctrl-C returns to QPick)"))
             return ""
         if wstate(worker)["cur"] != ticket: return ticket + " is no longer running"
-        if selected in (2, 3): return session_message(scr, worker, ticket, eta=selected == 3)
-        if selected == 1: return _queue_action(scr, worker, ticket, state, "details")
-        return _queue_action(scr, worker, ticket, state, "toggle-hold" if selected == 4 else "halt")
+        if selected in (3, 4): return session_message(scr, worker, ticket, eta=selected == 4)
+        if selected == 2: return _queue_action(scr, worker, ticket, state, "details")
+        return _queue_action(scr, worker, ticket, state, "toggle-hold" if selected == 5 else "halt")
     if ticket not in state["queue"]: return ticket + " is no longer queued"
     choices = [
         ("View ticket details and log", "details"),
@@ -5898,7 +5977,7 @@ def _queue_action(scr, worker, ticket, state, action):
             return "Stopping %s and emptying its queue" % worker
         return "Kept %s running" % worker
     if action == "interactive":
-        return interactive_ticket(scr, worker, [ticket])
+        return interactive_session_dialog(scr, worker, [ticket], stop_active=False)
     if action == "check":
         reason = ask_line(scr, "Reason for CHECK (USER)", "User requested review")
         return send_ticket_to_check(ticket, worker, reason) if reason else "Cancelled CHECK for %s" % ticket
@@ -6060,15 +6139,10 @@ def review_action(scr, item, adr, quick_choice=None):
                     af.write(f"User ran host command: {cmd_to_run}\n")
             except OSError:
                 pass
-            sh_cmd = (
-                'cd "$1" && echo "$ $2" && eval "$2"; rc=$?; echo ""; '
-                'echo "Command exited with $rc."; '
-                'if [ "$rc" -ne 0 ]; then '
-                '  echo "Returning to interactive prompt so you can fix or retry (type exit when done)."; '
-                '  "${SHELL:-/bin/sh}" -i; '
-                'fi; exit $rc'
-            )
-            FG.append((["sh", "-c", sh_cmd, "qpick", DIR, cmd_to_run], f"Running command for {ticket} (interactive)"))
+            sh_cmd = 'cd "$1" && echo "$ $2" && eval "$2"; rc=$?; echo ""; echo "Command exited with $rc."; exit $rc'
+            fallback_worker = item.get("who") if item.get("who") in WORKERS else ("gemini" if "gemini" in WORKERS else (WORKERS[0] if WORKERS else None))
+            fg_meta = {"on_fail_ticket": ticket, "on_fail_worker": fallback_worker, "on_fail_cmd": cmd_to_run, "already_follows": follow}
+            FG.append((["sh", "-c", sh_cmd, "qpick", DIR, cmd_to_run], f"Running command for {ticket} (interactive)", fg_meta))
             if follow:
                 interactive_ticket(scr, item["who"], [ticket], unsandboxed=True)
                 return f"Running command then carrying on with {item['who']}"
@@ -6826,16 +6900,21 @@ def ui(scr, rows):
                 for i, r in enumerate(shown[top:top + body]):
                     in_check = r["ticket"] in check_map
                     in_adr = r["ticket"] in adr_map
-                    res_text = "CHECK" if in_check else ("ADR" if in_adr else result(r["ticket"]))
+                    is_proj_adr = (r.get("is_adr") or "").lower() == "yes"
+                    res_text = "CHECK" if in_check else ("ADR" if (in_adr or is_proj_adr) else result(r["ticket"]))
                     values = dict(ticket_values(r), Result=res_text)
                     limit = (h - NBAR[0] - grid.y) // max(1, min(body, len(shown)-top) - i)
-                    row_attr = (C["tab_attn"] or C["bgorange"] or C["warn"]) | curses.A_BOLD if (in_check or in_adr) else 0
+                    row_attr = 0
+                    if in_check:
+                        row_attr = (C["tab_attn"] or C["bgorange"] or C["warn"]) | curses.A_BOLD
+                    elif in_adr or is_proj_adr:
+                        row_attr = (C["bgblue"] or C["tab_attn"] or C["info"]) | curses.A_BOLD
                     y = grid.row(values, 1 if compact_rows else max(1, limit), top + i == cur, attr=row_attr, marked=r["ticket"] in marked)
                     cells(scr, y, r, w, grid, HOFF[0])
-                    if (in_check or in_adr) and top + i != cur and "Result" in grid.positions:
+                    if (in_check or in_adr or is_proj_adr) and top + i != cur and "Result" in grid.positions:
                         rx_start = max(0, grid.positions["Result"] - HOFF[0])
                         rx_end = min(w - 1, grid.positions["Result"] + grid.cols["Result"] - HOFF[0])
-                        chk_bg = C["tab_attn"] or C["bgorange"]
+                        chk_bg = (C["tab_attn"] or C["bgorange"]) if in_check else (C["bgblue"] or C["tab_attn"])
                         if rx_start < rx_end and chk_bg:
                             try: scr.chgat(y, rx_start, rx_end - rx_start, chk_bg | curses.A_BOLD)
                             except curses.error: pass
@@ -7466,14 +7545,26 @@ def ui(scr, rows):
             if sys.platform != "win32":
                 subprocess.run(["stty", "sane"], check=False)
             print("\n" + why + "\n$ " + " ".join(argv))
-            if len(item) > 2:   # record the session so it shows on that machine's tab afterwards
+            meta = item[2] if (len(item) > 2 and isinstance(item[2], dict)) else None
+            if len(item) > 2 and isinstance(item[2], str):   # record the session so it shows on that machine's tab afterwards
                 rec = os.path.join(OUT, "session.%s.txt" % item[2]); rc = subprocess.call(["script", "-q", rec] + argv)
                 try: txt = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", open(rec, errors="replace").read())
                 except OSError: txt = ""
                 say("---- session: %s ----" % " ".join(argv[-1:])[:80], item[2]); say("\n".join(txt.splitlines()[-200:]), item[2])
             else: rc = subprocess.call(argv)
             say("$ %s  (exit %d)" % (" ".join(argv), rc))
-            if not (is_less and rc == 0):
+            if rc != 0 and meta and meta.get("on_fail_worker") and meta.get("on_fail_ticket"):
+                t_fail = meta["on_fail_ticket"]
+                w_fail = meta["on_fail_worker"]
+                try:
+                    with open(os.path.join(OUT, t_fail + ".note"), "a") as nf:
+                        nf.write(f"Host command exited with status {rc}: {meta.get('on_fail_cmd', '')}\n")
+                except OSError:
+                    pass
+                print(f"\n  ✗ Command exited with status {rc} — returning to {w_fail} interactive session...")
+                if not meta.get("already_follows"):
+                    interactive_ticket(scr, w_fail, [t_fail], unsandboxed=True)
+            elif not (is_less and rc == 0):
                 status = "Command finished" if rc == 0 else "Command exited with status %d" % rc
                 icon = "✓" if rc == 0 else "✗"
                 color = "\033[32m" if rc == 0 else "\033[31m"
@@ -7482,13 +7573,18 @@ def ui(scr, rows):
                 if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
                     color = reset = dim = ""
                 print("\n  %s%s %s%s" % (color, icon, status, reset))
-                if rc != 0:
-                    ans = input("%s  Press 's' for an interactive shell here, or Enter to return to QPick...%s " % (dim, reset)).strip().lower()
-                    if ans == "s":
-                        subprocess.call([os.environ.get("SHELL") or "/bin/sh", "-i"], cwd=DIR)
+                if meta and meta.get("interactive_worker") and meta.get("interactive_ids"):
+                    ans = input("%s  Press 'm' to change model / permissions & re-enter session, or Enter to return to QPick...%s " % (dim, reset)).strip().lower()
+                    if ans == "m":
+                        REOPEN_INTERACTIVE[0] = (meta["interactive_worker"], meta["interactive_ids"])
                 else:
                     input("%s  Press Enter to return to QPick...%s " % (dim, reset))
             curses.raw(); curses.noecho(); scr.clear(); scr.refresh()
+        if REOPEN_INTERACTIVE[0]:
+            w_re, ids_re = REOPEN_INTERACTIVE[0]
+            REOPEN_INTERACTIVE[0] = None
+            note = interactive_session_dialog(scr, w_re, ids_re, stop_active=False)
+            continue
         new = [d for d in review_items() if d["res"] == "QUESTION" and d["status"] != "NEEDS INPUT" and review_key(d) not in WARNED and review_key(d) not in muted_runs]
         if new:
             manual = next((d for d in new if not d["auto"]), None)
@@ -7791,6 +7887,7 @@ def ui(scr, rows):
             adr_map_ = {it["id"]: it for it in review_items(True)}
             check_targets_ = sorted(marked) if marked else [r_["ticket"]]
             in_check_ids_ = [t_ for t_ in check_targets_ if t_ in check_map_ or t_ in adr_map_]
+            proj_adr_ids_ = [t_ for t_ in check_targets_ if (next((x.get("is_adr") or "" for x in rows if x["ticket"] == t_), "")).lower() == "yes"]
             from_check_ids_ = []
             if in_check_ids_:
                 first_id_ = in_check_ids_[0]
@@ -7814,6 +7911,24 @@ def ui(scr, rows):
                     note = "cancelled"
                     continue
                 from_check_ids_ = in_check_ids_
+            elif proj_adr_ids_:
+                warn_pick_ = pick_list(
+                    scr,
+                    "⚠ %s is a Project ADR" % ", ".join(proj_adr_ids_),
+                    [
+                        "Open ADR dialog instead (Recommended)",
+                        "Proceed to Ticket desk dialog",
+                        "Cancel",
+                    ],
+                    message="This ticket is marked as a project Architecture Decision Record (is_adr: yes).",
+                )
+                if warn_pick_ == 0:
+                    note = project_adr_browser(scr, rows)
+                    rows[:] = load()
+                    continue
+                if warn_pick_ is None or warn_pick_ == 2:
+                    note = "cancelled"
+                    continue
             if n_:
                 who_ = "%d tickets selected · choose an action" % n_
             else:

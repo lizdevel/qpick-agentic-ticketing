@@ -266,7 +266,7 @@ class TermBuffer:
         return default
 
     def to_svg(self, window_title: str) -> str:
-        cw = 8.4
+        cw = 8.43
         ch = 18.0
         pad_x = 16
         title_h = 34
@@ -284,7 +284,7 @@ class TermBuffer:
 
         out = [
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-            f'<defs><style>.t {{ font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace; font-size: 13.5px; white-space: pre; }}</style></defs>',
+            f'<defs><style>.t {{ font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace; font-size: 14px; white-space: pre; }}</style></defs>',
             f'<rect width="{width}" height="{height}" rx="11" fill="{canvas_bg}" stroke="#30363d" stroke-width="1.5"/>',
             f'<path d="M 1 11 A 10 10 0 0 1 11 1 L {width-11} 1 A 10 10 0 0 1 {width-1} 11 L {width-1} {title_h} L 1 {title_h} Z" fill="#1e222a" opacity="0.92"/>',
             '<circle cx="20" cy="17" r="6" fill="#ff5f56"/>',
@@ -294,9 +294,10 @@ class TermBuffer:
         ]
 
         y0 = title_h + pad_y
+        bg_rects = []
+        text_lines = []
         for ri, row in enumerate(self.grid):
             ry = y0 + ri * ch
-            # Group runs with identical (fg, bg, bold, dim, ul)
             runs = []
             for ci, (glyph, fg_i, bg_i, bold, dim, ul, rev) in enumerate(row):
                 fg_c = self.resolve_color(fg_i, self.default_fg)
@@ -309,22 +310,41 @@ class TermBuffer:
                 else:
                     runs.append([style, ci, [glyph]])
 
+            last_non_space = -1
+            for ci, cell in enumerate(row):
+                if cell[0] != " ":
+                    last_non_space = ci
+
             for (fg_c, bg_c, bold, dim, ul), ci, chars in runs:
-                txt = "".join(chars)
-                rx = pad_x + ci * cw
-                rw = len(chars) * cw + 0.3
                 if bg_c != canvas_bg:
-                    out.append(f'<rect x="{rx:.1f}" y="{ry:.1f}" width="{rw:.1f}" height="{ch + 0.4:.1f}" fill="{bg_c}"/>')
-                if txt.strip():
-                    attrs = [f'x="{rx:.1f}"', f'y="{ry + 13.5:.1f}"', 'class="t"', f'fill="{fg_c}"']
+                    rx = pad_x + ci * cw
+                    rw = len(chars) * cw + 0.3
+                    bg_rects.append(f'<rect x="{rx:.1f}" y="{ry:.1f}" width="{rw:.1f}" height="{ch + 0.4:.1f}" fill="{bg_c}"/>')
+
+            if last_non_space >= 0:
+                tspans = []
+                for (fg_c, bg_c, bold, dim, ul), ci, chars in runs:
+                    if ci > last_non_space:
+                        break
+                    end_ci = min(last_non_space + 1, ci + len(chars))
+                    txt = "".join(chars[:end_ci - ci])
+                    if not txt:
+                        continue
+                    attrs = [f'fill="{fg_c}"']
                     if bold:
                         attrs.append('font-weight="bold"')
                     if dim:
                         attrs.append('opacity="0.65"')
                     if ul:
                         attrs.append('text-decoration="underline"')
-                    out.append(f'<text {" ".join(attrs)} xml:space="preserve">{html.escape(txt)}</text>')
+                    tspans.append(f'<tspan {" ".join(attrs)}>{html.escape(txt)}</tspan>')
+                if tspans:
+                    text_lines.append(
+                        f'<text x="{pad_x}" y="{ry + 14.0:.1f}" class="t" xml:space="preserve">{"".join(tspans)}</text>'
+                    )
 
+        out.extend(bg_rects)
+        out.extend(text_lines)
         out.append("</svg>\n")
         return "\n".join(out)
 

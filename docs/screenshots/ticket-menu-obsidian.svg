@@ -1,234 +1,144 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1023" height="670" viewBox="0 0 1023 670">
-<defs><style>.t { font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace; font-size: 13.5px; white-space: pre; }</style></defs>
-<rect width="1023" height="670" rx="11" fill="#1c1c1c" stroke="#30363d" stroke-width="1.5"/>
-<path d="M 1 11 A 10 10 0 0 1 11 1 L 1012 1 A 10 10 0 0 1 1022 11 L 1022 34 L 1 34 Z" fill="#1e222a" opacity="0.92"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1027" height="670" viewBox="0 0 1027 670">
+<defs><style>.t { font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace; font-size: 14px; white-space: pre; }</style></defs>
+<rect width="1027" height="670" rx="11" fill="#1c1c1c" stroke="#30363d" stroke-width="1.5"/>
+<path d="M 1 11 A 10 10 0 0 1 11 1 L 1016 1 A 10 10 0 0 1 1026 11 L 1026 34 L 1 34 Z" fill="#1e222a" opacity="0.92"/>
 <circle cx="20" cy="17" r="6" fill="#ff5f56"/>
 <circle cx="40" cy="17" r="6" fill="#ffbd2e"/>
 <circle cx="60" cy="17" r="6" fill="#27c93f"/>
-<text x="511" y="22" text-anchor="middle" fill="#9da5b4" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="600">QPick Agentic Ticketing - Ticket Actions</text>
-<rect x="16.0" y="46.0" width="117.9" height="18.4" fill="#000000"/>
-<text x="16.0" y="59.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">[ F1 TICKETS ]</text>
-<rect x="133.6" y="46.0" width="126.3" height="18.4" fill="#303030"/>
-<text x="133.6" y="59.5" class="t" fill="#d0d0d0" xml:space="preserve">| F2 Progress |</text>
-<rect x="259.6" y="46.0" width="84.3" height="18.4" fill="#5f0087"/>
-<text x="259.6" y="59.5" class="t" fill="#eeeeee" xml:space="preserve"> F3 Check </text>
-<rect x="343.6" y="46.0" width="655.5" height="18.4" fill="#303030"/>
-<text x="343.6" y="59.5" class="t" fill="#d0d0d0" xml:space="preserve">| F4 ADRs | F5 Done | F6 Git | F7 Files | F8 Helpers | F9 Machines | F10 Serve</text>
-<rect x="16.0" y="64.0" width="453.9" height="18.4" fill="#262626"/>
-<text x="16.0" y="77.5" class="t" fill="#eeeeee" xml:space="preserve"> Demo App · Auto OFF · starcoder2: ssh ?, no tunnel, -</text>
-<rect x="469.6" y="64.0" width="529.5" height="18.4" fill="#262626"/>
-<rect x="16.0" y="100.0" width="983.1" height="18.4" fill="#444444"/>
-<text x="16.0" y="113.5" class="t" fill="#eeeeee" xml:space="preserve">─ F1 · TICKETS ──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
-<text x="16.0" y="149.5" class="t" fill="#eeeeee" xml:space="preserve">search:   8 of 10 (8 open), 0 marked | showing: all priorities, hiding </text>
-<text x="612.4" y="149.5" class="t" fill="#87d787" xml:space="preserve">done</text>
-<text x="646.0" y="149.5" class="t" fill="#eeeeee" xml:space="preserve"> (a shows)</text>
-<text x="16.0" y="167.5" class="t" fill="#eeeeee" xml:space="preserve">sort: register order | Cozy · page 1/2</text>
-<rect x="16.0" y="172.0" width="798.3" height="18.4" fill="#005faf"/>
-<text x="16.0" y="185.5" class="t" fill="#ffffff" xml:space="preserve">  Ticket   │Pri│Urg  │D╔═ PT-0001 · P1 · open Add OAuth2 PKCE sign-in flow and token refresh ═╗</text>
-<rect x="814.0" y="172.0" width="185.1" height="18.4" fill="#005faf"/>
-<rect x="16.0" y="190.0" width="101.1" height="18.4" fill="#005f87"/>
-<text x="16.0" y="203.5" class="t" fill="#ffffff" xml:space="preserve">&gt; PT-0001  │</text>
-<rect x="116.8" y="190.0" width="17.1" height="18.4" fill="#ffff00"/>
-<text x="116.8" y="203.5" class="t" fill="#000000" xml:space="preserve">P1</text>
-<rect x="133.6" y="190.0" width="17.1" height="18.4" fill="#005f87"/>
-<text x="133.6" y="203.5" class="t" fill="#ffffff" xml:space="preserve"> │</text>
-<rect x="150.4" y="190.0" width="25.5" height="18.4" fill="#ffff00"/>
-<text x="150.4" y="203.5" class="t" fill="#000000" xml:space="preserve">now</text>
-<rect x="175.6" y="190.0" width="33.9" height="18.4" fill="#005f87"/>
-<text x="175.6" y="203.5" class="t" fill="#ffffff" xml:space="preserve">  │5</text>
-<text x="209.2" y="203.5" class="t" fill="#eeeeee" xml:space="preserve">║ / or type a letter to search (15 items)</text>
-<text x="805.6" y="203.5" class="t" fill="#eeeeee" xml:space="preserve">║</text>
-<rect x="814.0" y="190.0" width="17.1" height="18.4" fill="#080808"/>
-<rect x="830.8" y="190.0" width="168.3" height="18.4" fill="#005f87"/>
-<text x="830.8" y="203.5" class="t" fill="#ffffff" xml:space="preserve">th2 PKCE sign-in    </text>
-<rect x="16.0" y="208.0" width="84.3" height="18.4" fill="#005f87"/>
-<rect x="100.0" y="208.0" width="714.3" height="18.4" fill="#005f87"/>
-<text x="100.0" y="221.5" class="t" fill="#ffffff" xml:space="preserve"> │   │     │ ║ ▸ Send to a worker  · choose who runs this ticket                    ║</text>
-<rect x="814.0" y="208.0" width="17.1" height="18.4" fill="#080808"/>
-<rect x="830.8" y="208.0" width="168.3" height="18.4" fill="#005f87"/>
-<text x="830.8" y="221.5" class="t" fill="#ffffff" xml:space="preserve">d token refresh     </text>
-<text x="16.0" y="239.5" class="t" fill="#eeeeee" xml:space="preserve">  PT-0002  │</text>
-<rect x="116.8" y="226.0" width="17.1" height="18.4" fill="#ffff00"/>
-<text x="116.8" y="239.5" class="t" fill="#000000" xml:space="preserve">P1</text>
-<text x="133.6" y="239.5" class="t" fill="#eeeeee" xml:space="preserve"> │</text>
-<rect x="150.4" y="226.0" width="25.5" height="18.4" fill="#ffff00"/>
-<text x="150.4" y="239.5" class="t" fill="#000000" xml:space="preserve">now</text>
-<text x="175.6" y="239.5" class="t" fill="#eeeeee" xml:space="preserve">  │4║   [ ] Mark as done                                                   ║</text>
-<rect x="814.0" y="226.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="239.5" class="t" fill="#eeeeee" xml:space="preserve">is rate limiting on</text>
-<text x="100.0" y="257.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ║   View details  · requirements, blockers and status                  ║</text>
-<rect x="814.0" y="244.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="257.5" class="t" fill="#eeeeee" xml:space="preserve">c webhook endpoints</text>
-<text x="16.0" y="275.5" class="t" fill="#eeeeee" xml:space="preserve">  PT-0003  │</text>
-<rect x="116.8" y="262.0" width="17.1" height="18.4" fill="#ffd75f"/>
-<text x="116.8" y="275.5" class="t" fill="#000000" xml:space="preserve">P2</text>
-<text x="133.6" y="275.5" class="t" fill="#eeeeee" xml:space="preserve"> │soon │2║   [ ] Select for a multi-ticket send</text>
-<text x="805.6" y="275.5" class="t" fill="#eeeeee" xml:space="preserve">║</text>
-<rect x="814.0" y="262.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="275.5" class="t" fill="#eeeeee" xml:space="preserve">esponsive checkout</text>
-<text x="100.0" y="293.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ║   View patch  · inspect changes from the last run                    ║</text>
-<rect x="814.0" y="280.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="293.5" class="t" fill="#eeeeee" xml:space="preserve"> &amp; invoice preview</text>
-<text x="16.0" y="311.5" class="t" fill="#eeeeee" xml:space="preserve">  PT-0004  │</text>
-<rect x="116.8" y="298.0" width="17.1" height="18.4" fill="#ffd75f"/>
-<text x="116.8" y="311.5" class="t" fill="#000000" xml:space="preserve">P2</text>
-<text x="133.6" y="311.5" class="t" fill="#eeeeee" xml:space="preserve"> │soon │2║   [ ] Mark urgent  · move to top of lists                            ║</text>
-<rect x="814.0" y="298.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="311.5" class="t" fill="#eeeeee" xml:space="preserve">billing invoices to</text>
-<text x="100.0" y="329.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ���   Edit ticket  · title, priority, requirements and more</text>
-<text x="805.6" y="329.5" class="t" fill="#eeeeee" xml:space="preserve">║</text>
-<rect x="814.0" y="316.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="329.5" class="t" fill="#eeeeee" xml:space="preserve">h tax breakdown</text>
-<text x="16.0" y="347.5" class="t" fill="#eeeeee" xml:space="preserve">  PT-0005  │</text>
-<rect x="116.8" y="334.0" width="17.1" height="18.4" fill="#ffd75f"/>
-<text x="116.8" y="347.5" class="t" fill="#000000" xml:space="preserve">P2</text>
-<text x="133.6" y="347.5" class="t" fill="#eeeeee" xml:space="preserve"> │soon │2║   Split into smaller tickets                                         ║</text>
-<rect x="814.0" y="334.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="347.5" class="t" fill="#eeeeee" xml:space="preserve">h GraphQL cursor</text>
-<text x="100.0" y="365.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ║   Merge with another ticket</text>
-<text x="570.4" y="365.5" class="t" fill="#eeeeee" xml:space="preserve">                            ║</text>
-<rect x="814.0" y="352.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="365.5" class="t" fill="#eeeeee" xml:space="preserve">ion vs keyset</text>
-<text x="100.0" y="383.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ║   [ ] Hide from ticket list</text>
-<text x="570.4" y="383.5" class="t" fill="#eeeeee" xml:space="preserve">                            ║</text>
-<rect x="814.0" y="370.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="16.0" y="401.5" class="t" fill="#eeeeee" xml:space="preserve">  PT-0006  │</text>
-<rect x="116.8" y="388.0" width="17.1" height="18.4" fill="#005f87"/>
-<text x="116.8" y="401.5" class="t" fill="#ffffff" xml:space="preserve">P3</text>
-<text x="133.6" y="401.5" class="t" fill="#eeeeee" xml:space="preserve"> │later│4║   Remove ticket from the desk                                        ║</text>
-<rect x="814.0" y="388.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="401.5" class="t" fill="#eeeeee" xml:space="preserve">WCAG AA dark-mode</text>
-<text x="100.0" y="419.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ║   Open an interactive work session</text>
-<text x="570.4" y="419.5" class="t" fill="#eeeeee" xml:space="preserve">                            ║</text>
-<rect x="814.0" y="406.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="419.5" class="t" fill="#eeeeee" xml:space="preserve">tokens across cards</text>
-<text x="16.0" y="437.5" class="t" fill="#eeeeee" xml:space="preserve">  PT-0007  │</text>
-<rect x="116.8" y="424.0" width="17.1" height="18.4" fill="#005f87"/>
-<text x="116.8" y="437.5" class="t" fill="#ffffff" xml:space="preserve">P3</text>
-<text x="133.6" y="437.5" class="t" fill="#eeeeee" xml:space="preserve"> │later│2║   Open worktree  · Finder / Explorer / VS Code                       ║</text>
-<rect x="814.0" y="424.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="437.5" class="t" fill="#eeeeee" xml:space="preserve">perty-based pricing</text>
-<text x="100.0" y="455.5" class="t" fill="#eeeeee" xml:space="preserve"> │   │     │ ║   Ask for help or send instructions  · Check                         ║</text>
-<rect x="814.0" y="442.0" width="17.1" height="18.4" fill="#080808"/>
-<text x="830.8" y="455.5" class="t" fill="#eeeeee" xml:space="preserve">ounding unit tests</text>
-<text x="209.2" y="473.5" class="t" fill="#eeeeee" xml:space="preserve">║   New ticket</text>
-<text x="805.6" y="473.5" class="t" fill="#eeeeee" xml:space="preserve">║</text>
-<rect x="814.0" y="460.0" width="17.1" height="18.4" fill="#080808"/>
-<rect x="209.2" y="478.0" width="75.9" height="18.4" fill="#444444"/>
-<text x="209.2" y="491.5" class="t" fill="#ffffff" xml:space="preserve">╚═══════ </text>
-<rect x="284.8" y="478.0" width="17.1" height="18.4" fill="#000000"/>
-<text x="284.8" y="491.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">↑↓</text>
-<rect x="301.6" y="478.0" width="33.9" height="18.4" fill="#444444"/>
-<text x="301.6" y="491.5" class="t" fill="#ffffff" xml:space="preserve"> or </text>
-<rect x="335.2" y="478.0" width="25.5" height="18.4" fill="#000000"/>
-<text x="335.2" y="491.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">j k</text>
-<rect x="360.4" y="478.0" width="84.3" height="18.4" fill="#444444"/>
-<text x="360.4" y="491.5" class="t" fill="#ffffff" xml:space="preserve"> choose · </text>
-<rect x="444.4" y="478.0" width="42.3" height="18.4" fill="#000000"/>
-<text x="444.4" y="491.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Enter</text>
-<rect x="486.4" y="478.0" width="67.5" height="18.4" fill="#444444"/>
-<text x="486.4" y="491.5" class="t" fill="#ffffff" xml:space="preserve"> pick · </text>
-<rect x="553.6" y="478.0" width="25.5" height="18.4" fill="#000000"/>
-<text x="553.6" y="491.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Esc</text>
-<rect x="578.8" y="478.0" width="84.3" height="18.4" fill="#444444"/>
-<text x="578.8" y="491.5" class="t" fill="#ffffff" xml:space="preserve"> cancel · </text>
-<rect x="662.8" y="478.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="662.8" y="491.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">q</text>
-<rect x="671.2" y="478.0" width="143.1" height="18.4" fill="#444444"/>
-<text x="671.2" y="491.5" class="t" fill="#ffffff" xml:space="preserve"> back · 1-15/15 ╝</text>
-<rect x="814.0" y="478.0" width="17.1" height="18.4" fill="#080808"/>
-<rect x="226.0" y="496.0" width="605.1" height="18.4" fill="#080808"/>
+<text x="513" y="22" text-anchor="middle" fill="#9da5b4" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="600">QPick Agentic Ticketing - Ticket Actions</text>
+<rect x="16.0" y="46.0" width="118.3" height="18.4" fill="#000000"/>
+<rect x="134.0" y="46.0" width="126.7" height="18.4" fill="#303030"/>
+<rect x="260.5" y="46.0" width="84.6" height="18.4" fill="#5f0087"/>
+<rect x="344.8" y="46.0" width="657.8" height="18.4" fill="#303030"/>
+<rect x="16.0" y="64.0" width="455.5" height="18.4" fill="#262626"/>
+<rect x="471.2" y="64.0" width="531.4" height="18.4" fill="#262626"/>
+<rect x="16.0" y="100.0" width="986.6" height="18.4" fill="#444444"/>
+<rect x="16.0" y="172.0" width="801.1" height="18.4" fill="#005faf"/>
+<rect x="816.9" y="172.0" width="185.8" height="18.4" fill="#005faf"/>
+<rect x="16.0" y="190.0" width="101.5" height="18.4" fill="#005f87"/>
+<rect x="117.2" y="190.0" width="17.2" height="18.4" fill="#ffff00"/>
+<rect x="134.0" y="190.0" width="17.2" height="18.4" fill="#005f87"/>
+<rect x="150.9" y="190.0" width="25.6" height="18.4" fill="#ffff00"/>
+<rect x="176.2" y="190.0" width="34.0" height="18.4" fill="#005f87"/>
+<rect x="816.9" y="190.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="833.7" y="190.0" width="168.9" height="18.4" fill="#005f87"/>
+<rect x="16.0" y="208.0" width="84.6" height="18.4" fill="#005f87"/>
+<rect x="100.3" y="208.0" width="716.8" height="18.4" fill="#005f87"/>
+<rect x="816.9" y="208.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="833.7" y="208.0" width="168.9" height="18.4" fill="#005f87"/>
+<rect x="117.2" y="226.0" width="17.2" height="18.4" fill="#ffff00"/>
+<rect x="150.9" y="226.0" width="25.6" height="18.4" fill="#ffff00"/>
+<rect x="816.9" y="226.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="244.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="16.0" y="262.0" width="101.5" height="18.4" fill="#5f0087"/>
+<rect x="117.2" y="262.0" width="17.2" height="18.4" fill="#ffd75f"/>
+<rect x="134.0" y="262.0" width="76.2" height="18.4" fill="#5f0087"/>
+<rect x="816.9" y="262.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="833.7" y="262.0" width="168.9" height="18.4" fill="#5f0087"/>
+<rect x="16.0" y="280.0" width="84.6" height="18.4" fill="#5f0087"/>
+<rect x="100.3" y="280.0" width="109.9" height="18.4" fill="#5f0087"/>
+<rect x="816.9" y="280.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="833.7" y="280.0" width="168.9" height="18.4" fill="#5f0087"/>
+<rect x="117.2" y="298.0" width="17.2" height="18.4" fill="#ffd75f"/>
+<rect x="816.9" y="298.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="316.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="117.2" y="334.0" width="17.2" height="18.4" fill="#ffd75f"/>
+<rect x="816.9" y="334.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="352.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="370.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="117.2" y="388.0" width="17.2" height="18.4" fill="#005f87"/>
+<rect x="816.9" y="388.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="406.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="117.2" y="424.0" width="17.2" height="18.4" fill="#005f87"/>
+<rect x="816.9" y="424.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="442.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="816.9" y="460.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="209.9" y="478.0" width="76.2" height="18.4" fill="#444444"/>
+<rect x="285.8" y="478.0" width="17.2" height="18.4" fill="#000000"/>
+<rect x="302.6" y="478.0" width="34.0" height="18.4" fill="#444444"/>
+<rect x="336.3" y="478.0" width="25.6" height="18.4" fill="#000000"/>
+<rect x="361.6" y="478.0" width="84.6" height="18.4" fill="#444444"/>
+<rect x="445.9" y="478.0" width="42.4" height="18.4" fill="#000000"/>
+<rect x="488.1" y="478.0" width="67.7" height="18.4" fill="#444444"/>
+<rect x="555.5" y="478.0" width="25.6" height="18.4" fill="#000000"/>
+<rect x="580.8" y="478.0" width="84.6" height="18.4" fill="#444444"/>
+<rect x="665.1" y="478.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="673.5" y="478.0" width="143.6" height="18.4" fill="#444444"/>
+<rect x="816.9" y="478.0" width="17.2" height="18.4" fill="#080808"/>
+<rect x="226.8" y="496.0" width="607.3" height="18.4" fill="#080808"/>
 <rect x="16.0" y="586.0" width="8.7" height="18.4" fill="#444444"/>
-<rect x="24.4" y="586.0" width="50.7" height="18.4" fill="#000000"/>
-<text x="24.4" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Ctrl-Y</text>
-<rect x="74.8" y="586.0" width="143.1" height="18.4" fill="#444444"/>
-<text x="74.8" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> logs/Pastebin   </text>
-<rect x="217.6" y="586.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="217.6" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">v</text>
-<rect x="226.0" y="586.0" width="134.7" height="18.4" fill="#444444"/>
-<text x="226.0" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> Compact/Cozy   </text>
-<rect x="360.4" y="586.0" width="25.5" height="18.4" fill="#000000"/>
-<text x="360.4" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">g/h</text>
-<rect x="385.6" y="586.0" width="151.5" height="18.4" fill="#444444"/>
-<text x="385.6" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> prev/next page   </text>
-<rect x="536.8" y="586.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="536.8" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">R</text>
-<rect x="545.2" y="586.0" width="126.3" height="18.4" fill="#444444"/>
-<text x="545.2" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> recommended   </text>
-<rect x="671.2" y="586.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="671.2" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">U</text>
-<rect x="679.6" y="586.0" width="84.3" height="18.4" fill="#444444"/>
-<text x="679.6" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> urgent   </text>
-<rect x="763.6" y="586.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="763.6" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">E</text>
-<rect x="772.0" y="586.0" width="67.5" height="18.4" fill="#444444"/>
-<text x="772.0" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> edit   </text>
-<rect x="839.2" y="586.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="839.2" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">N</text>
-<rect x="847.6" y="586.0" width="59.1" height="18.4" fill="#444444"/>
-<text x="847.6" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> new   </text>
-<rect x="906.4" y="586.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="906.4" y="599.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">A</text>
-<rect x="914.8" y="586.0" width="84.3" height="18.4" fill="#444444"/>
-<text x="914.8" y="599.5" class="t" fill="#ffffff" xml:space="preserve"> auto     </text>
+<rect x="24.4" y="586.0" width="50.9" height="18.4" fill="#000000"/>
+<rect x="75.0" y="586.0" width="143.6" height="18.4" fill="#444444"/>
+<rect x="218.3" y="586.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="226.8" y="586.0" width="135.2" height="18.4" fill="#444444"/>
+<rect x="361.6" y="586.0" width="25.6" height="18.4" fill="#000000"/>
+<rect x="386.9" y="586.0" width="152.0" height="18.4" fill="#444444"/>
+<rect x="538.7" y="586.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="547.1" y="586.0" width="126.7" height="18.4" fill="#444444"/>
+<rect x="673.5" y="586.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="682.0" y="586.0" width="84.6" height="18.4" fill="#444444"/>
+<rect x="766.3" y="586.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="774.7" y="586.0" width="67.7" height="18.4" fill="#444444"/>
+<rect x="842.1" y="586.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="850.6" y="586.0" width="59.3" height="18.4" fill="#444444"/>
+<rect x="909.6" y="586.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="918.0" y="586.0" width="84.6" height="18.4" fill="#444444"/>
 <rect x="16.0" y="604.0" width="8.7" height="18.4" fill="#444444"/>
-<rect x="24.4" y="604.0" width="42.3" height="18.4" fill="#000000"/>
-<text x="24.4" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Enter</text>
-<rect x="66.4" y="604.0" width="176.7" height="18.4" fill="#444444"/>
-<text x="66.4" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> choose what to do   </text>
-<rect x="242.8" y="604.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="242.8" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">b</text>
-<rect x="251.2" y="604.0" width="109.5" height="18.4" fill="#444444"/>
-<text x="251.2" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> bulk send   </text>
-<rect x="360.4" y="604.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="360.4" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">f</text>
-<rect x="368.8" y="604.0" width="159.9" height="18.4" fill="#444444"/>
-<text x="368.8" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> find and filter   </text>
-<rect x="528.4" y="604.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="528.4" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">J</text>
-<rect x="536.8" y="604.0" width="75.9" height="18.4" fill="#444444"/>
-<text x="536.8" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> files   </text>
-<rect x="612.4" y="604.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="612.4" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">T</text>
-<rect x="620.8" y="604.0" width="151.5" height="18.4" fill="#444444"/>
-<text x="620.8" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> select tickets   </text>
-<rect x="772.0" y="604.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="772.0" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Y</text>
-<rect x="780.4" y="604.0" width="92.7" height="18.4" fill="#444444"/>
-<text x="780.4" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> context   </text>
-<rect x="872.8" y="604.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="872.8" y="617.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">o</text>
-<rect x="881.2" y="604.0" width="117.9" height="18.4" fill="#444444"/>
-<text x="881.2" y="617.5" class="t" fill="#ffffff" xml:space="preserve"> sort         </text>
+<rect x="24.4" y="604.0" width="42.4" height="18.4" fill="#000000"/>
+<rect x="66.6" y="604.0" width="177.3" height="18.4" fill="#444444"/>
+<rect x="243.6" y="604.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="252.0" y="604.0" width="109.9" height="18.4" fill="#444444"/>
+<rect x="361.6" y="604.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="370.1" y="604.0" width="160.5" height="18.4" fill="#444444"/>
+<rect x="530.2" y="604.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="538.7" y="604.0" width="76.2" height="18.4" fill="#444444"/>
+<rect x="614.5" y="604.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="623.0" y="604.0" width="152.0" height="18.4" fill="#444444"/>
+<rect x="774.7" y="604.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="783.1" y="604.0" width="93.0" height="18.4" fill="#444444"/>
+<rect x="875.9" y="604.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="884.3" y="604.0" width="118.3" height="18.4" fill="#444444"/>
 <rect x="16.0" y="622.0" width="8.7" height="18.4" fill="#444444"/>
 <rect x="24.4" y="622.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="24.4" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">P</text>
-<rect x="32.8" y="622.0" width="143.1" height="18.4" fill="#444444"/>
-<text x="32.8" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> hide Progress   </text>
-<rect x="175.6" y="622.0" width="42.3" height="18.4" fill="#000000"/>
-<text x="175.6" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Space</text>
-<rect x="217.6" y="622.0" width="84.3" height="18.4" fill="#444444"/>
-<text x="217.6" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> select   </text>
-<rect x="301.6" y="622.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="301.6" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">&#x27;</text>
-<rect x="310.0" y="622.0" width="101.1" height="18.4" fill="#444444"/>
-<text x="310.0" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> selected   </text>
-<rect x="410.8" y="622.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="410.8" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">.</text>
-<rect x="419.2" y="622.0" width="126.3" height="18.4" fill="#444444"/>
-<text x="419.2" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> this screen   </text>
-<rect x="545.2" y="622.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="545.2" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">?</text>
-<rect x="553.6" y="622.0" width="117.9" height="18.4" fill="#444444"/>
-<text x="553.6" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> everything   </text>
-<rect x="671.2" y="622.0" width="84.3" height="18.4" fill="#000000"/>
-<text x="671.2" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">Left/Right</text>
-<rect x="755.2" y="622.0" width="92.7" height="18.4" fill="#444444"/>
-<text x="755.2" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> screens   </text>
-<rect x="847.6" y="622.0" width="8.7" height="18.4" fill="#000000"/>
-<text x="847.6" y="635.5" class="t" fill="#ffffff" text-decoration="underline" xml:space="preserve">q</text>
-<rect x="856.0" y="622.0" width="143.1" height="18.4" fill="#444444"/>
-<text x="856.0" y="635.5" class="t" fill="#ffffff" xml:space="preserve"> quit            </text>
-<rect x="16.0" y="640.0" width="983.1" height="18.4" fill="#005f87"/>
-<text x="16.0" y="653.5" class="t" fill="#ffffff" xml:space="preserve"> Working: 0 | Queued: 0 | Models: none | Providers: 0/5 active | Subagents: 0/0 | Blocked: 0 | Attention: 1          </text>
+<rect x="32.9" y="622.0" width="143.6" height="18.4" fill="#444444"/>
+<rect x="176.2" y="622.0" width="42.4" height="18.4" fill="#000000"/>
+<rect x="218.3" y="622.0" width="84.6" height="18.4" fill="#444444"/>
+<rect x="302.6" y="622.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="311.1" y="622.0" width="101.5" height="18.4" fill="#444444"/>
+<rect x="412.2" y="622.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="420.6" y="622.0" width="126.7" height="18.4" fill="#444444"/>
+<rect x="547.1" y="622.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="555.5" y="622.0" width="118.3" height="18.4" fill="#444444"/>
+<rect x="673.5" y="622.0" width="84.6" height="18.4" fill="#000000"/>
+<rect x="757.8" y="622.0" width="93.0" height="18.4" fill="#444444"/>
+<rect x="850.6" y="622.0" width="8.7" height="18.4" fill="#000000"/>
+<rect x="859.0" y="622.0" width="143.6" height="18.4" fill="#444444"/>
+<rect x="16.0" y="640.0" width="986.6" height="18.4" fill="#005f87"/>
+<text x="16" y="60.0" class="t" xml:space="preserve"><tspan fill="#ffffff" text-decoration="underline">[ F1 TICKETS ]</tspan><tspan fill="#d0d0d0">| F2 Progress |</tspan><tspan fill="#eeeeee"> F3 Check </tspan><tspan fill="#d0d0d0">| F4 ADRs | F5 Done | F6 Git | F7 Files | F8 Helpers | F9 Machines | F10 Serve</tspan></text>
+<text x="16" y="78.0" class="t" xml:space="preserve"><tspan fill="#eeeeee"> Demo App · Auto OFF · starcoder2: ssh ?, no tunnel, -</tspan></text>
+<text x="16" y="114.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">─ F1 · TICKETS ──────────────────────────────────────────────────────────────────────────────────────────────────────</tspan></text>
+<text x="16" y="150.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">search:   8 of 10 (8 open), 0 marked | showing: all priorities, hiding </tspan><tspan fill="#87d787">done</tspan><tspan fill="#eeeeee"> (a shows)</tspan></text>
+<text x="16" y="168.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">sort: register order | Cozy · page 1/2</tspan></text>
+<text x="16" y="186.0" class="t" xml:space="preserve"><tspan fill="#ffffff">  Ticket   │Pri│Urg  │D╔═ PT-0001 · P1 · open Add OAuth2 PKCE sign-in flow and token refresh ═╗</tspan></text>
+<text x="16" y="204.0" class="t" xml:space="preserve"><tspan fill="#ffffff">&gt; PT-0001  │</tspan><tspan fill="#000000">P1</tspan><tspan fill="#ffffff"> │</tspan><tspan fill="#000000">now</tspan><tspan fill="#ffffff">  │5</tspan><tspan fill="#eeeeee">║ / or type a letter to search (15 items)</tspan><tspan fill="#e6edf3">                              </tspan><tspan fill="#eeeeee">║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#ffffff">th2 PKCE sign-in</tspan></text>
+<text x="16" y="222.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#ffffff"> │   │     │ ║ ▸ Send to a worker  · choose who runs this ticket                    ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#ffffff">d token refresh</tspan></text>
+<text x="16" y="240.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">  PT-0002  │</tspan><tspan fill="#000000">P1</tspan><tspan fill="#eeeeee"> │</tspan><tspan fill="#000000">now</tspan><tspan fill="#eeeeee">  │4║   [ ] Mark as done                                                   ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">is rate limiting on</tspan></text>
+<text x="16" y="258.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ ║   View details  · requirements, blockers and status                  ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">webhook endpoints</tspan></text>
+<text x="16" y="276.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">  PT-0003  │</tspan><tspan fill="#000000">P2</tspan><tspan fill="#eeeeee"> │soon │2</tspan><tspan fill="#eeeeee">║   [ ] Select for a multi-ticket send</tspan><tspan fill="#e6edf3">                                 </tspan><tspan fill="#eeeeee">║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">esponsive checkout</tspan></text>
+<text x="16" y="294.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ </tspan><tspan fill="#eeeeee">║   View patch  · inspect changes from the last run</tspan><tspan fill="#e6edf3">                    </tspan><tspan fill="#eeeeee">║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee"> &amp; invoice preview</tspan></text>
+<text x="16" y="312.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">  PT-0004  │</tspan><tspan fill="#000000">P2</tspan><tspan fill="#eeeeee"> │soon │2║   [ ] Mark urgent  · move to top of lists                            ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">billing invoices to</tspan></text>
+<text x="16" y="330.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ ║   Edit ticket  · title, priority, requirements and more</tspan><tspan fill="#e6edf3">              </tspan><tspan fill="#eeeeee">║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">h tax breakdown</tspan></text>
+<text x="16" y="348.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">  PT-0005  │</tspan><tspan fill="#000000">P2</tspan><tspan fill="#eeeeee"> │soon │2║   Split into smaller tickets                                         ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">h GraphQL cursor</tspan></text>
+<text x="16" y="366.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ ║   Merge with another ticket</tspan><tspan fill="#e6edf3">              </tspan><tspan fill="#eeeeee">                            ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">ion vs keyset</tspan></text>
+<text x="16" y="384.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ ║   [ ] Hide from ticket list</tspan><tspan fill="#e6edf3">              </tspan><tspan fill="#eeeeee">                            ║</tspan></text>
+<text x="16" y="402.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">  PT-0006  │</tspan><tspan fill="#ffffff">P3</tspan><tspan fill="#eeeeee"> │later│4║   Remove ticket from the desk                                        ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">WCAG AA dark-mode</tspan></text>
+<text x="16" y="420.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ ║   Open an interactive work session</tspan><tspan fill="#e6edf3">       </tspan><tspan fill="#eeeeee">                            ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">tokens across cards</tspan></text>
+<text x="16" y="438.0" class="t" xml:space="preserve"><tspan fill="#eeeeee">  PT-0007  │</tspan><tspan fill="#ffffff">P3</tspan><tspan fill="#eeeeee"> │later│2║   Open worktree  · Finder / Explorer / VS Code                       ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">perty-based pricing</tspan></text>
+<text x="16" y="456.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">          </tspan><tspan fill="#eeeeee"> │   │     │ ║   Ask for help or send instructions  · Check                         ║</tspan><tspan fill="#ffffff">  </tspan><tspan fill="#eeeeee">ounding unit tests</tspan></text>
+<text x="16" y="474.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">                       </tspan><tspan fill="#eeeeee">║   New ticket</tspan><tspan fill="#e6edf3">                                                         </tspan><tspan fill="#eeeeee">║</tspan></text>
+<text x="16" y="492.0" class="t" xml:space="preserve"><tspan fill="#e6edf3">                       </tspan><tspan fill="#ffffff">╚═══════ </tspan><tspan fill="#ffffff" text-decoration="underline">↑↓</tspan><tspan fill="#ffffff"> or </tspan><tspan fill="#ffffff" text-decoration="underline">j k</tspan><tspan fill="#ffffff"> choose · </tspan><tspan fill="#ffffff" text-decoration="underline">Enter</tspan><tspan fill="#ffffff"> pick · </tspan><tspan fill="#ffffff" text-decoration="underline">Esc</tspan><tspan fill="#ffffff"> cancel · </tspan><tspan fill="#ffffff" text-decoration="underline">q</tspan><tspan fill="#ffffff"> back · 1-15/15 ╝</tspan></text>
+<text x="16" y="600.0" class="t" xml:space="preserve"><tspan fill="#ffffff"> </tspan><tspan fill="#ffffff" text-decoration="underline">Ctrl-Y</tspan><tspan fill="#ffffff"> logs/Pastebin   </tspan><tspan fill="#ffffff" text-decoration="underline">v</tspan><tspan fill="#ffffff"> Compact/Cozy   </tspan><tspan fill="#ffffff" text-decoration="underline">g/h</tspan><tspan fill="#ffffff"> prev/next page   </tspan><tspan fill="#ffffff" text-decoration="underline">R</tspan><tspan fill="#ffffff"> recommended   </tspan><tspan fill="#ffffff" text-decoration="underline">U</tspan><tspan fill="#ffffff"> urgent   </tspan><tspan fill="#ffffff" text-decoration="underline">E</tspan><tspan fill="#ffffff"> edit   </tspan><tspan fill="#ffffff" text-decoration="underline">N</tspan><tspan fill="#ffffff"> new   </tspan><tspan fill="#ffffff" text-decoration="underline">A</tspan><tspan fill="#ffffff"> auto</tspan></text>
+<text x="16" y="618.0" class="t" xml:space="preserve"><tspan fill="#ffffff"> </tspan><tspan fill="#ffffff" text-decoration="underline">Enter</tspan><tspan fill="#ffffff"> choose what to do   </tspan><tspan fill="#ffffff" text-decoration="underline">b</tspan><tspan fill="#ffffff"> bulk send   </tspan><tspan fill="#ffffff" text-decoration="underline">f</tspan><tspan fill="#ffffff"> find and filter   </tspan><tspan fill="#ffffff" text-decoration="underline">J</tspan><tspan fill="#ffffff"> files   </tspan><tspan fill="#ffffff" text-decoration="underline">T</tspan><tspan fill="#ffffff"> select tickets   </tspan><tspan fill="#ffffff" text-decoration="underline">Y</tspan><tspan fill="#ffffff"> context   </tspan><tspan fill="#ffffff" text-decoration="underline">o</tspan><tspan fill="#ffffff"> sort</tspan></text>
+<text x="16" y="636.0" class="t" xml:space="preserve"><tspan fill="#ffffff"> </tspan><tspan fill="#ffffff" text-decoration="underline">P</tspan><tspan fill="#ffffff"> hide Progress   </tspan><tspan fill="#ffffff" text-decoration="underline">Space</tspan><tspan fill="#ffffff"> select   </tspan><tspan fill="#ffffff" text-decoration="underline">&#x27;</tspan><tspan fill="#ffffff"> selected   </tspan><tspan fill="#ffffff" text-decoration="underline">.</tspan><tspan fill="#ffffff"> this screen   </tspan><tspan fill="#ffffff" text-decoration="underline">?</tspan><tspan fill="#ffffff"> everything   </tspan><tspan fill="#ffffff" text-decoration="underline">Left/Right</tspan><tspan fill="#ffffff"> screens   </tspan><tspan fill="#ffffff" text-decoration="underline">q</tspan><tspan fill="#ffffff"> quit</tspan></text>
+<text x="16" y="654.0" class="t" xml:space="preserve"><tspan fill="#ffffff"> Working: 0 | Queued: 0 | Models: none | Providers: 0/5 active | Subagents: 0/0 | Blocked: 0 | Attention: 1</tspan></text>
 </svg>
