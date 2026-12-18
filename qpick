@@ -7878,7 +7878,7 @@ def ui(scr, rows):
             if index is not None:
                 continue
         if raw and isinstance(k, tuple): tab = k[0]; name = NAMES[msel] if TABS[tab] == "Machines" and NAMES else TABS[tab]; scr.clear(); raw = bool(PEND); k = PEND.pop(0) if PEND else -1
-        if not raw and k in (10, 13, curses.KEY_ENTER) and (name in ("Helpers", "Git") or (name.lower() in M and QMODE.get(name.lower()) is None)): k = ord("?")   # Enter: what can I do here
+        if not raw and k in (10, 13, curses.KEY_ENTER) and name == "Git": k = ord("?")   # Enter: what can I do here
         if k == ord("\\") and not searching and not (name == "Control" and typed) and IMODE[0] is None:
             st = stopped_early(); note = "no warnings waiting" if not st else ""
             for d in st:
@@ -8603,6 +8603,69 @@ def ui(scr, rows):
             b = vis_h[hsel]
             if k == curses.KEY_UP: hsel = (hsel - 1) % len(vis_h)
             elif k == curses.KEY_DOWN: hsel = (hsel + 1) % len(vis_h)
+            elif k in (10, 13, curses.KEY_ENTER):
+                st = wstate(b)
+                h_opts = [
+                    (f"Ask {b} a question", "ask"),
+                    (f"Interactive mode  · drop into {b} session (permissions & model)", "interactive"),
+                    (f"Send tickets to {b}", "send"),
+                    (f"Change model & effort  · now {helper_model(b)}", "model"),
+                    (f"Permission mode: {permissions_for(b)}  (change: full / ask / edits / read-only)", "perm"),
+                ]
+                if st["cur"]:
+                    h_opts.append((f"Follow live log for {st['cur']}", "live_log"))
+                h_opts += [
+                    (f"View {b}'s runner log", "runner_log"),
+                    (f"Resume {b}'s queue", "resume"),
+                    (f"Pause {b} after current ticket", "hold"),
+                    (f"Stop {b} now", "stop"),
+                    (f"Choose worktree for {b}", "worktree"),
+                    (f"Trace logging for {b}", "trace"),
+                    ("Usage limits & quotas (%)", "limits"),
+                    ("Cancel", "cancel"),
+                ]
+                hi = pick_list(scr, f"{b} · model actions (model: {helper_model(b)} · perm: {permissions_for(b)})",
+                               [lbl for lbl, _ in h_opts])
+                if hi is not None:
+                    h_act = h_opts[hi][1]
+                    if h_act == "ask":
+                        q_ = ask_line(scr, f"Ask {b}")
+                        if q_:
+                            bg(command, f"ask {b} {q_}")
+                            note = f"asked {b} (answer in Control)"
+                    elif h_act == "interactive":
+                        note = interactive_session_dialog(scr, b, [st["cur"]] if st["cur"] else ["session"], stop_active=bool(st["cur"]))
+                    elif h_act == "send":
+                        ids = (ask_line(scr, "send which tickets to " + b) or "").upper().replace(",", " ").split()
+                        if ids and pick_model(scr, b):
+                            o_ = dict(OV); OV.clear(); bg(lambda ii, oo: (OV.update(oo), send(b, ii), OV.clear()), ids, o_)
+                            note = "sent %d to %s" % (len(ids), b)
+                    elif h_act == "model":
+                        if pick_model(scr, b): note = "%s model and effort saved" % b
+                    elif h_act == "perm":
+                        pm_opts = ["full (unattended commands and file access)", "ask (interactive tool approvals)", "edits (file edits, no shell tools)", "read-only"]
+                        pj = pick_list(scr, f"{b} permission mode", pm_opts)
+                        if pj is not None:
+                            ac = auto_cfg()
+                            ac["permissions"][b] = ["full", "ask", "edits", "read-only"][pj]
+                            auto_save(ac)
+                            note = f"{b} permission: {ac['permissions'][b]}"
+                    elif h_act == "live_log":
+                        FG.append((["less", "+F", os.path.join(OUT, st["cur"] + ".log")], "the ticket in hand, live (Ctrl-C then q comes back)"))
+                    elif h_act == "runner_log":
+                        FG.append((["less", "+G", os.path.join(OUT, "runner.%s.log" % b)], b + "'s runner log (q comes back)"))
+                    elif h_act == "resume":
+                        bg(sh, [os.path.join(BIN, "qsend"), "resume", b]); note = "resuming " + b
+                    elif h_act == "hold":
+                        bg(sh, [os.path.join(BIN, "qsend"), "hold", b]); note = b + " stops after the ticket in hand"
+                    elif h_act == "stop":
+                        bg(sh, [os.path.join(BIN, "qsend"), "stop", b]); note = "stopping " + b
+                    elif h_act == "worktree":
+                        note = tree_set(scr, b)
+                    elif h_act == "trace":
+                        note = trace_set(scr, b)
+                    elif h_act == "limits":
+                        note = usage_limits_menu(scr)
             elif k == ord("G") and b == "claude":
                 root = os.path.expanduser(tree_of(b))
                 if os.path.isdir(root):
@@ -8879,8 +8942,59 @@ def ui(scr, rows):
                 notify = not command_text.startswith(("ssh ", "sftp ")) and command_text not in ("server open", "demo open")
                 bg(run_server_action, command_text, notify)
                 note = "running: " + command_text
+        elif name == "Machines":
+            if k in (curses.KEY_ENTER, 10, 13):
+                note = machines_menu(scr)
         elif name in M:
             m = NAMES[msel]; c = {ord("s"): "start " + m, ord("x"): "stop " + m, ord("r"): "restart " + m, ord("c"): "reconnect " + m, ord("t"): "status " + m, ord("z"): "ssh " + m, ord("S"): "sftp " + m, ord("h"): "health " + m}.get(k)
+            if k in (curses.KEY_ENTER, 10, 13) and QMODE.get(m) is None:
+                m_name = M[m]["name"]
+                m_opts = [
+                    (f"Ask {m_name} a question", "ask"),
+                    (f"Interactive coding session on {m_name}", "interactive"),
+                    (f"Start model ({m_name})", "start"),
+                    (f"Stop model ({m_name})", "stop"),
+                    (f"Restart model ({m_name})", "restart"),
+                    ("Health check", "health"),
+                    ("Status", "status"),
+                    ("Reconnect SSH / tunnel", "reconnect"),
+                    ("Open SSH terminal", "ssh"),
+                    ("Open SFTP", "sftp"),
+                    (f"Permission mode: {permissions_for(m)}  (change: full / ask / edits / read-only)", "perm"),
+                    ("Toggle verbose log", "verbose"),
+                    ("Trace logging", "trace"),
+                    ("Choose worktree", "worktree"),
+                    ("Add or configure machines / models...", "machines"),
+                    ("Cancel", "cancel"),
+                ]
+                mi = pick_list(scr, f"{m_name} ({M[m].get('model', m)}) · model actions (perm: {permissions_for(m)})",
+                               [lbl for lbl, _ in m_opts])
+                if mi is not None:
+                    m_act = m_opts[mi][1]
+                    if m_act == "ask":
+                        QMODE[m] = ""; BACK[name] = 0
+                    elif m_act == "interactive":
+                        note = interactive_session_dialog(scr, m, ["session"], stop_active=False)
+                    elif m_act in ("start", "stop", "restart", "health", "status", "reconnect", "ssh", "sftp"):
+                        cmd_m = f"{m_act} {m}"
+                        bg(command, cmd_m); note = "running: " + cmd_m
+                    elif m_act == "perm":
+                        pm_opts = ["full (unattended commands and file access)", "ask (interactive tool approvals)", "edits (file edits, no shell tools)", "read-only"]
+                        pj = pick_list(scr, f"{m_name} permission mode", pm_opts)
+                        if pj is not None:
+                            ac = auto_cfg()
+                            ac["permissions"][m] = ["full", "ask", "edits", "read-only"][pj]
+                            auto_save(ac)
+                            note = f"{m_name} permission: {ac['permissions'][m]}"
+                    elif m_act == "verbose":
+                        VERB[m] = not VERB.get(m); BACK[name] = 0
+                    elif m_act == "trace":
+                        note = trace_set(scr, m)
+                    elif m_act == "worktree":
+                        note = tree_set(scr, m)
+                    elif m_act == "machines":
+                        note = machines_menu(scr)
+                continue
             if k == ord("a"): QMODE[m] = ""; BACK[name] = 0; continue   # ask the model (was q; q now always quits)
             if k == ord("v"): VERB[m] = not VERB.get(m); BACK[name] = 0; continue
             if k == ord("L"): note = trace_set(scr, m); continue
