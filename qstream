@@ -9,6 +9,9 @@ WORKER = os.environ.get("QBACKEND", "agent")
 MARKERS = ("ADR:", "QUESTION:", "RESULT:", "PLAN_BEGIN", "RESEARCH_BEGIN")
 LAST = [None]
 THINK_BUF = []
+TEXT_BUF = []
+PRINTED_TEXT = []
+SEEN_STEPS = set()
 
 
 def short(x, n=240):
@@ -22,6 +25,27 @@ def flush_thinking(t):
         return
     print_thinking(t, "".join(THINK_BUF))
     THINK_BUF.clear()
+
+
+def flush_text(t, force=True):
+    if not TEXT_BUF:
+        return
+    joined = "".join(TEXT_BUF)
+    if force:
+        TEXT_BUF.clear()
+        clean = joined.strip()
+        if clean:
+            PRINTED_TEXT.append(clean)
+            print_text(t, clean)
+    elif "\n" in joined:
+        head, tail = joined.rsplit("\n", 1)
+        TEXT_BUF.clear()
+        if tail:
+            TEXT_BUF.append(tail)
+        clean = head.strip()
+        if clean:
+            PRINTED_TEXT.append(clean)
+            print_text(t, clean)
 
 
 def print_thinking(t, text):
@@ -58,6 +82,81 @@ def print_text(t, text):
             print(f"{t} {WORKER}: {body}", flush=True)
 
 
+def handle_agy(t, e):
+    if "event" not in e or "type" in e:
+        return False
+    ev_name = e.get("event")
+    if ev_name == "init":
+        init = e.get("init") or {}
+        print(f"{t}  [started: model {init.get('model', '?')}]", flush=True)
+        return True
+    if ev_name == "step_update":
+        su = e.get("step_update") or {}
+        stype = su.get("step_type") or ""
+        state = su.get("state") or ""
+        idx = su.get("step_index")
+        if stype == "user_input":
+            return True
+
+        td = su.get("thinking_delta") or su.get("thought_delta") or su.get("reasoning_delta")
+        if td:
+            THINK_BUF.append(str(td))
+            if "\n" in str(td) or state == "DONE":
+                flush_thinking(t)
+        for tf in ("thinking", "thought", "reasoning"):
+            if su.get(tf):
+                flush_thinking(t)
+                print_thinking(t, str(su[tf]))
+
+        xd = su.get("text_delta") or su.get("response_delta")
+        if xd:
+            flush_thinking(t)
+            TEXT_BUF.append(str(xd))
+            flush_text(t, force=(state == "DONE"))
+        elif state == "DONE":
+            flush_thinking(t)
+            flush_text(t, force=True)
+
+        if stype not in ("", "agent_response", "thinking", "thought", "reasoning") or any(
+            su.get(k) for k in ("tool_name", "tool", "tool_call", "command", "args", "input", "output", "error")
+        ):
+            name = su.get("tool_name") or su.get("tool") or stype or "step"
+            detail = (
+                su.get("command") or su.get("path") or su.get("tool_call") or su.get("args")
+                or su.get("input") or su.get("description") or su.get("title") or ""
+            )
+            step_key = (idx, "start")
+            if step_key not in SEEN_STEPS and (detail or state != "DONE" or not su.get("output")):
+                SEEN_STEPS.add(step_key)
+                flush_thinking(t)
+                flush_text(t, force=True)
+                msg = f" {short(detail, 300)}" if detail else ""
+                print(f"{t}  -> {name}{msg}", flush=True)
+            if state in ("DONE", "ERROR", "FAILED"):
+                out_val = su.get("error") or su.get("output") or su.get("result") or su.get("tool_result")
+                if out_val:
+                    is_err = bool(su.get("error") or state in ("ERROR", "FAILED"))
+                    print(f"{t}  <- {'ERROR ' if is_err else ''}{short(out_val, 240)}", flush=True)
+        return True
+    if ev_name == "result":
+        flush_thinking(t)
+        flush_text(t, force=True)
+        res = e.get("result") or {}
+        resp = (res.get("response") or "").strip()
+        if resp and resp not in "\n".join(PRINTED_TEXT):
+            print_text(t, resp)
+        if res.get("error"):
+            print(f"{t}  ERROR: {res['error']}", flush=True)
+        print(
+            "%s  [finished: %s, %s turns, %.1fs]"
+            % (t, res.get("status", ""), res.get("num_turns", "?"), float(res.get("duration_seconds") or 0)),
+            flush=True,
+        )
+        return True
+    print(f"{t}  [{ev_name}]", flush=True)
+    return True
+
+
 def handle_claude_style(t, e):
     typ = e.get("type")
     msg = e.get("message") or {}
@@ -74,6 +173,7 @@ def handle_claude_style(t, e):
 
     if typ == "assistant" and isinstance(content, list):
         flush_thinking(t)
+        flush_text(t, force=True)
         for c in content:
             if not isinstance(c, dict):
                 continue
@@ -88,6 +188,7 @@ def handle_claude_style(t, e):
 
     if typ == "user" and isinstance(content, list):
         flush_thinking(t)
+        flush_text(t, force=True)
         for c in content:
             if isinstance(c, dict) and c.get("type") == "tool_result":
                 r = c.get("content")
@@ -101,6 +202,7 @@ def handle_claude_style(t, e):
 
     if typ in ("tool_use", "tool_call"):
         flush_thinking(t)
+        flush_text(t, force=True)
         print(f"{t}  -> {e.get('name', e.get('tool', 'tool'))} {short(e.get('input', e.get('args', '')), 300)}", flush=True)
         return True
 
@@ -129,6 +231,7 @@ def handle_claude_style(t, e):
 
     if typ == "result":
         flush_thinking(t)
+        flush_text(t, force=True)
         if e.get("result"):
             print_text(t, str(e["result"]))
         print("%s  [finished: %s, %s turns, %.0fs]" % (t, e.get("subtype", e.get("status", "")), e.get("num_turns", "?"), (e.get("duration_ms") or 0) / 1000), flush=True)
@@ -237,6 +340,8 @@ for raw_line in sys.stdin:
         print(line, flush=True)
         continue
     t = time.strftime("%H:%M:%S")
+    if handle_agy(t, ev):
+        continue
     if handle_codex(t, ev):
         continue
     if handle_copilot(t, ev):
@@ -246,3 +351,4 @@ for raw_line in sys.stdin:
     print(f"{t}  [{ev.get('type', 'event')}]", flush=True)
 
 flush_thinking(time.strftime("%H:%M:%S"))
+flush_text(time.strftime("%H:%M:%S"), force=True)
