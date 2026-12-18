@@ -3385,6 +3385,84 @@ def worker_unavailable(worker, model=None):
         return "%s 0%% quota left · waits for reset" % worker
     return ""
 
+def _find_soft_cap(worker, model=None):
+    if worker in M:
+        return None
+    cfg = auto_cfg()
+    if model is not None:
+        return qlimits.soft_cap_info(OUT, worker, model, cfg, QUOTA_WINDOWS)
+    info = qlimits.soft_cap_info(OUT, worker, helper_model(worker), cfg, QUOTA_WINDOWS)
+    if info:
+        return info
+    if worker in CHOICES:
+        for m in CHOICES[worker][0]:
+            if m not in cfg.get("no_models", []):
+                info = qlimits.soft_cap_info(OUT, worker, m, cfg, QUOTA_WINDOWS)
+                if info:
+                    return info
+    return None
+
+def worker_hard_blocked(worker, model=None):
+    reason = worker_unavailable(worker, model)
+    if not reason:
+        return False
+    if worker in M:
+        return True
+    cmd = cli_bin(worker)
+    if not (os.path.isfile(cmd) or shutil.which(cmd)):
+        return True
+    if model is None and QDATA.get(worker) is not None and QDATA[worker] <= 0:
+        return True
+    return _find_soft_cap(worker, model) is None
+
+def maybe_raise_cap_dialog(scr, worker, model=None):
+    """Show red project-global cap-raise dialog if worker is past its cap (<100%). Returns True if raised."""
+    info = _find_soft_cap(worker, model)
+    if not info or info["max_raise"] <= 0:
+        return False
+    used = info["used"]
+    cur_cap = info["cap"]
+    base_cap = info["base_cap"]
+    max_add = info["max_raise"]
+    min_delta = max(1, int(used) + 1 - cur_cap)
+    if min_delta > max_add:
+        return False
+    targets = []
+    for delta in (5, 10, 20):
+        if min_delta <= delta < max_add and (cur_cap + delta) > used:
+            targets.append((delta, cur_cap + delta, f"+{delta}%  (raise cap to {cur_cap + delta}%)"))
+    targets.append((max_add, 100, f"+{max_add}%  (raise to 100% maximum available)"))
+    opts = [lbl for _, _, lbl in targets] + [
+        f"Custom raise (+{min_delta}% to +{max_add}%, max 100%)",
+        "Cancel (keep current cap)",
+    ]
+    msg = (
+        f"{worker} is past its {cur_cap}% {info['window']} cap ({used:.1f}% used, "
+        f"{info['remaining']:.1f}% remaining up to 100%). "
+        f"Raise this cap temporarily across this project until usage hits 100% "
+        f"(at which point it automatically reverts back to {base_cap}%)?"
+    )
+    pick = pick_list(scr, f"⚠ CAP EXCEEDED · {worker} ({info['window']} {used:.1f}% / {cur_cap}%)",
+                     opts, message=msg, danger=True)
+    if pick is None or pick == len(opts) - 1:
+        return False
+    if pick < len(targets):
+        new_cap = targets[pick][1]
+    else:
+        raw = ask_line(scr, f"Raise {worker} cap by how many %? ({min_delta} to {max_add}, max 100%)", str(min_delta))
+        if not raw:
+            return False
+        raw = raw.strip().lstrip("+").rstrip("%")
+        if not raw.isdigit():
+            return False
+        delta = int(raw)
+        if delta < min_delta or delta > max_add:
+            new_cap = max(cur_cap + min_delta, min(100, cur_cap + delta))
+        else:
+            new_cap = min(100, cur_cap + delta)
+    qlimits.set_temp_cap(OUT, worker, new_cap, base_cap, info["window"])
+    return True
+
 
 def poller():
     while True:
@@ -4264,7 +4342,7 @@ def cells(scr, y, r, w, grid, offset=0):
         if bgk and visible_start < visible_end and C[bgk]:
             try: scr.chgat(y, visible_start, visible_end - visible_start, C[bgk] | curses.A_BOLD)
             except curses.error: pass
-def pick_list(scr, title, opts, disabled=None, *, message=None, idle_seconds=None):
+def pick_list(scr, title, opts, disabled=None, *, message=None, idle_seconds=None, danger=False):
     """a list to choose from: Up/Down (j k), Enter picks, Esc cancels; returns the index or None.
     Big lists (more than 8) have a search: / or any other letter starts it, Esc clears it."""
     disabled = set(disabled or ())
@@ -4310,9 +4388,10 @@ def pick_list(scr, title, opts, disabled=None, *, message=None, idle_seconds=Non
             t_extra = len(t_lines) if len(t_lines) > 1 else 0
             n = max(1, min(len(disp), h - 8 - t_extra)); top = max(0, sel_disp - n + 1)
             y0 = max(1, (h - n - 5 - t_extra) // 2); x0 = (w - bw) // 2; ex = (1 if big else 0) + t_extra
-            DA = (C["dlg"] or curses.A_REVERSE); TL = "╔═╗║╚╝" if UTF else "+-+|++"
-            is_alert = any(tok in title.lower() for tok in ("did not respond", "warning", "error", "offline", "failed", "conflict", "remove ", "delete "))
-            DH = ((C["dlg_warn"] if is_alert else C["dlg_hdr"]) or DA) | curses.A_BOLD
+            DA = ((C["bgred"] or C["dlg_warn"]) if danger else C["dlg"]) or curses.A_REVERSE
+            TL = "╔═╗║╚╝" if UTF else "+-+|++"
+            is_alert = danger or any(tok in title.lower() for tok in ("did not respond", "warning", "error", "offline", "failed", "conflict", "remove ", "delete "))
+            DH = (((C["bgred"] or C["dlg_warn"]) if danger else (C["dlg_warn"] if is_alert else C["dlg_hdr"])) or DA) | curses.A_BOLD
             if t_extra:
                 scr.addnstr(y0, x0, TL[0] + TL[1] * (bw - 2) + TL[2], bw, DH)
                 for ti, tl in enumerate(t_lines):
@@ -5065,13 +5144,24 @@ def pick_worker(scr, title, both=True, allow_locked=False):
     """choose a worker from a dialog; returns its name or None"""
     ws = [option for option in WOPTS if both or option[0] != "both"]
     blocks = [worker_unavailable(worker) if worker != "both" else ("" if any(not worker_unavailable(m) for m in M) else "No local models available") for worker, _ in ws]
-    choice = pick_list(scr, title, [label + (" · " + reason if reason else "") for (_, label), reason in zip(ws, blocks)],
-                       disabled=[i for i, reason in enumerate(blocks) if reason and not allow_locked])
+    hard = [worker_hard_blocked(worker) if worker != "both" else bool(blocks[idx]) for idx, (worker, _) in enumerate(ws)]
+    soft = [bool(blocks[idx]) and not hard[idx] for idx in range(len(ws))]
+    labels = [
+        label + ((" · [select to raise cap] · " + reason) if is_soft else (" · " + reason if reason else ""))
+        for (_, label), reason, is_soft in zip(ws, blocks, soft)
+    ]
+    choice = pick_list(scr, title, labels,
+                       disabled=[i for i, h in enumerate(hard) if h and not allow_locked])
     if choice is None: return None
-    if blocks[choice] and not allow_locked:
+    picked_w = ws[choice][0]
+    if soft[choice] and not allow_locked:
+        if not maybe_raise_cap_dialog(scr, picked_w):
+            return None
+        return picked_w
+    if hard[choice] and not allow_locked:
         pick_list(scr, blocks[choice], ["Back · usage settings are under % in Helpers"])
         return None
-    return ws[choice][0]
+    return picked_w
 
 def yes_no(scr, title, yes="Yes", no="No"):
     """a two-line dialog; returns True, False, or None on Esc"""
@@ -5104,8 +5194,13 @@ def pick_model(scr, target):
             labels = [label + "  ·  " + usage_label(b, label.removeprefix("keep: "))
                       if label != "type a name..." else label for label in mo]
             reasons = [worker_unavailable(b, label.removeprefix("keep: ")) if label != "type a name..." else "" for label in mo]
-            labels = [label + (" · " + reason if reason else "") for label, reason in zip(labels, reasons)]
-            i_ = pick_list(scr, "%s model" % b, labels, disabled=[i for i, reason in enumerate(reasons) if reason])
+            hard_m = [worker_hard_blocked(b, label.removeprefix("keep: ")) if label != "type a name..." else False for label in mo]
+            soft_m = [bool(r) and not h for r, h in zip(reasons, hard_m)]
+            labels = [
+                label + ((" · [select to raise cap] · " + reason) if s else (" · " + reason if reason else ""))
+                for label, reason, s in zip(labels, reasons, soft_m)
+            ]
+            i_ = pick_list(scr, "%s model" % b, labels, disabled=[i for i, h in enumerate(hard_m) if h])
             if i_ is None: return False
             m_ = cur[0] if i_ == 0 else mo[i_]
             if m_ == "type a name...":
@@ -5118,10 +5213,13 @@ def pick_model(scr, target):
                 i_ = pick_list(scr, "%s effort (Esc cancels)" % b, eo)
                 if i_ is None: return False
                 e_ = ce if i_ == 0 else eo[i_]
-            reason, _ = qlimits.check(OUT, b, m_)
+            reason, hard_block = qlimits.check(OUT, b, m_, auto_cfg(), QUOTA_WINDOWS)
             if reason:
-                pick_list(scr, reason, ["Back · % in Helpers opens usage settings"])
-                return False
+                if not hard_block and maybe_raise_cap_dialog(scr, b, m_):
+                    reason = ""
+                else:
+                    pick_list(scr, reason, ["Back · % in Helpers opens usage settings"])
+                    return False
             open(os.path.join(OUT, "use." + b), "w").write("%s %s\n" % (m_, e_))
         elif b in M:   # Qwen: the model is whatever runs on that machine (change it on Server); time per ticket can change here
             cm = LIMITS["ticket"][0].rstrip("m"); MO = ["keep: %s min" % cm, "15 min", "30 min", "45 min", "60 min", "90 min"]
@@ -8176,15 +8274,30 @@ def ui(scr, rows):
                 route_options += WOPTS
                 blocked = {worker: worker_unavailable(worker)
                            for worker, _ in route_options if worker in WORKERS}
+                hard = {worker: worker_hard_blocked(worker)
+                        for worker, _ in route_options if worker in WORKERS}
+                soft = {w for w, reason in blocked.items() if reason and not hard.get(w)}
                 if suggestion and blocked.get(suggestion[0]):
                     blocked["auto"] = blocked[suggestion[0]]
+                    hard["auto"] = hard.get(suggestion[0], False)
+                    if suggestion[0] in soft:
+                        soft.add("auto")
                 choice = pick_list(scr, "Send %d ticket(s)%s" % (len(ids), " · sensitive-data check" if flagged else ""),
-                                   [label + (" · " + blocked[worker] if blocked.get(worker) else "")
+                                   [label + ((" · [select to raise cap] · " + blocked[worker]) if worker in soft else (" · " + blocked[worker] if blocked.get(worker) else ""))
                                     for worker, label in route_options],
-                                   disabled=[i for i, (worker, _) in enumerate(route_options) if blocked.get(worker)])
+                                   disabled=[i for i, (worker, _) in enumerate(route_options) if hard.get(worker)])
                 target = route_options[choice][0] if choice is not None else None
                 automatic = target == "auto"
-                if blocked.get(target):
+                if target in soft:
+                    eff_w = suggestion[0] if automatic else target
+                    eff_m = suggestion[1] if automatic else None
+                    if not maybe_raise_cap_dialog(scr, eff_w, eff_m):
+                        note = "cap unchanged"
+                        target = None
+                    else:
+                        blocked.pop(target, None)
+                        blocked.pop(eff_w, None)
+                elif blocked.get(target):
                     note = blocked[target]
                     target = None
                 if automatic:
@@ -8200,8 +8313,11 @@ def ui(scr, rows):
                         automatic = False
                         reason = worker_unavailable(target) if target in WORKERS else "Worker not configured"
                         if reason:
-                            pick_list(scr, sensitive_label() + " unavailable · " + reason, ["Back"])
-                            target = None
+                            if target in WORKERS and not worker_hard_blocked(target) and maybe_raise_cap_dialog(scr, target):
+                                reason = ""
+                            else:
+                                pick_list(scr, sensitive_label() + " unavailable · " + reason, ["Back"])
+                                target = None
                     elif ov_ == 2:
                         for t in flagged: clear_for_outside(t)
                         RELOAD[0] = True; note = "cleared for outside tools: " + " ".join(flagged)
