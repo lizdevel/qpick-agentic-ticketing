@@ -2369,8 +2369,9 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False, perm_mode=None):
     if worker in M:
         approval = {"full": "yolo", "ask": "default", "edits": "auto-edit", "read-only": "plan"}.get(perm, "yolo")
         model = compaction_model(worker, ids[0] if ids and ids[0] != "session" else None)
-        threshold = autocompact_threshold(worker, model, ids[0] if ids and ids[0] != "session" else None) or 50
-        argv = ["env", "QBACKEND=" + worker, "QAUTOCOMPACT=" + str(threshold),
+        threshold = autocompact_threshold(worker, model, ids[0] if ids and ids[0] != "session" else None)
+        compact_env = ["QAUTOCOMPACT=" + str(threshold)] if threshold else []
+        argv = ["env", "QBACKEND=" + worker, *compact_env,
                 os.path.join(BIN, "qcode"), root, "--approval-mode", approval, "-i"]
     else:
         argv = list(commands.get(worker, {}).get(perm) or commands.get(worker, {}).get("full", []))
@@ -2388,8 +2389,9 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False, perm_mode=None):
         argv += [prompt]
     if worker == "claude":
         model = compaction_model(worker, ids[0] if ids and ids[0] != "session" else None)
-        threshold = autocompact_threshold(worker, model, ids[0] if ids and ids[0] != "session" else None) or 50
-        argv = ["env", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + str(threshold)] + argv
+        threshold = autocompact_threshold(worker, model, ids[0] if ids and ids[0] != "session" else None)
+        if threshold:
+            argv = ["env", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + str(threshold)] + argv
     meta = {"interactive_worker": worker, "interactive_ids": list(ids)}
     FG.append((["sh", "-c", 'cd "$1" && shift && exec "$@"', "qpick", root, *argv],
                f"Interactive ({perm}) {worker} · {', '.join(ids)}", meta))
@@ -2587,7 +2589,7 @@ def autocompact_threshold(worker, model=None, ticket=None):
             if 1 <= value < 100: return value
         except (OSError, ValueError):
             continue
-    return 50 if worker in ("claude", *M) else None
+    return None
 
 def compaction_model(worker, ticket=None):
     model = qlimits.selected_model(OUT, worker, ticket) if ticket else (
@@ -2632,7 +2634,7 @@ def autocompact_settings_dialog(scr, worker, ticket):
     if scope_idx is None: return ""
     scope = scopes[scope_idx][1]
     current = autocompact_threshold(worker, model, ticket if scope == "session" else None)
-    value = ask_line(scr, "Compact at context percentage (1–99, or inherit)", str(current or 50))
+    value = ask_line(scr, "Compact at context percentage (1–99, or inherit)", str(current) if current else "inherit")
     if value is None: return ""
     if value.strip().lower() == "inherit":
         return save_autocompact_threshold(worker, model, ticket, scope, None)
@@ -2674,7 +2676,7 @@ def context_status(worker, ticket):
             used = round(window * (context.get("used_percentage") or 0) / 100)
     model = compaction_model(worker, ticket)
     threshold = autocompact_threshold(worker, model, ticket)
-    compact = "compact at %d%%" % threshold if threshold else "CLI manages compaction"
+    compact = "compact at %d%%" % threshold if threshold else "CLI default compaction"
     if not window: return "context unreported · " + compact, False
     percent = used * 100 / window
     return "%s/%s tokens · %.0f%% · %s" % (f"{used:,}", f"{window:,}", percent, compact), percent >= ((threshold or 100) - 10)
@@ -5987,7 +5989,7 @@ def command0(text):
         else:
             for x in WORKERS:
                 try: v = open(os.path.join(OUT, "autocompact." + x)).read().strip() + "%"
-                except OSError: v = "50% (default)" if x in ("sophie", "3060", "claude") else "its own"
+                except OSError: v = "CLI default" if x in ("sophie", "3060", "claude") else "its own"
                 say("autocompact %-8s %s" % (x, v))
             say("change with: autocompact 40 [worker...]")
     elif c == "compact":

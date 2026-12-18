@@ -156,8 +156,13 @@ For this run, do not ask follow-up questions. Complete the work within existing 
     if [ -z "$compact_threshold" ] && [ -s "$OUT/autocompact.$worker" ]; then
       compact_threshold=$(cat "$OUT/autocompact.$worker")
     fi
-    QAUTOCOMPACT=${compact_threshold:-50}
-    export QAUTOCOMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$QAUTOCOMPACT
+    if [ -n "$compact_threshold" ]; then
+      QAUTOCOMPACT=$compact_threshold
+      export QAUTOCOMPACT
+      if [ "$worker" = claude ]; then
+        export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$compact_threshold
+      fi
+    fi
     python3 - "$DIR" "$OUT" <<'PY' 2>/dev/null || true
 import json, os, sys
 from pathlib import Path
