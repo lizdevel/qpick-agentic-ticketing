@@ -1,6 +1,6 @@
 # QPick Agentic Ticketing
 
-By **Elizabeth Cholmondeley** ([liz@liz.dev](mailto:liz@liz.dev))
+By **Elizabeth Cholmondeley Mullen** ([liz@liz.dev](mailto:liz@liz.dev))
 
 A local terminal control desk for Git projects and agentic coding workflows. Manage tickets, dispatch work across cloud agents (`claude`, `codex`, `gemini`, `copilot`), Perplexity, Proton Lumo, and any local or remote Ollama / OpenAI-compatible coding model (`starcoder2`, `deepseek-coder-v2`, `codellama`, `qwen`, etc.) or SSH host, isolate every worker in its own Git worktree, watch quotas and API spend, and review results before anything lands on your main branch.
 
