@@ -23,7 +23,7 @@ fit easy/medium/hard/pro | sec YES (BLOCKS.md), part, maybe (wording), - |
 waits on = open tickets it names as blockers, "blk" = its block waits, "free" |
 done % | date of newest note | result. Filter words: isfree isblocked isblk YES maybe.
 Env: TICKETS=<glob>, OUT=<results folder, default ~/qwork-out>."""
-import collections, csv, glob, json, os, re, shutil, signal, subprocess, sys, textwrap, threading, time, urllib.request, urllib.error
+import collections, csv, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, textwrap, threading, time, urllib.request, urllib.error
 try:
     import curses
 except ImportError:
@@ -805,6 +805,168 @@ def cli_paths_menu(scr):
             qproject.save(cfg)
             _sync_cli_env()
 
+def interactive_sftp(scr, machine):
+    """Interactive SFTP file browser & uploader/downloader (no raw sftp commands needed)."""
+    import posixpath, shlex
+    host = machine.get("ssh")
+    if not host:
+        return "Configure an SSH host for " + machine.get("name", "machine") + " first"
+    scp_base = qssh.arguments(machine, "scp")[:-1]
+
+    def _rsh(script):
+        argv = SSH + qssh.arguments(machine, "ssh")[1:] + ["/bin/sh", "-s"]
+        try:
+            r = subprocess.run(argv, input=script + "\n", text=True, capture_output=True, timeout=15)
+            return r.returncode, r.stdout, r.stderr
+        except (OSError, subprocess.SubprocessError) as e:
+            return 1, "", str(e)
+
+    def _local_pick():
+        cur_local = os.path.abspath(DIR)
+        while True:
+            try:
+                entries = sorted(os.listdir(cur_local), key=lambda x: (not os.path.isdir(os.path.join(cur_local, x)), x.lower()))
+            except OSError as e:
+                return None
+            opts = ["✔ Cancel", "Type/paste local path...", "📁 ..  (parent folder)"]
+            paths = [None, None, os.path.dirname(cur_local)]
+            for name in entries[:250]:
+                fp = os.path.join(cur_local, name)
+                if os.path.isdir(fp):
+                    opts.append(f"📁 {name}/")
+                else:
+                    opts.append(f"📄 {name}")
+                paths.append(fp)
+            ci = pick_list(scr, f"Upload from · {cur_local}", opts)
+            if ci is None or ci == 0:
+                return None
+            if ci == 1:
+                custom = ask_line(scr, "Local file or folder path to upload", cur_local)
+                if not custom:
+                    return None
+                p = os.path.expanduser(custom)
+                return p if os.path.exists(p) else None
+            chosen = paths[ci]
+            if os.path.isdir(chosen):
+                act_i = pick_list(scr, os.path.basename(chosen) or chosen, ["Open folder", f"Upload entire folder ({os.path.basename(chosen)})", "Cancel"])
+                if act_i == 0 or ci == 2:
+                    cur_local = chosen
+                    continue
+                if act_i == 1:
+                    return chosen
+                return None
+            return chosen
+
+    rc, out, err = _rsh("pwd")
+    if rc != 0 or not out.strip():
+        if yes_no(scr, f"Could not list {machine['name']} non-interactively ({(err or 'SSH auth/connection needed').strip()[:80]}). Open interactive sftp> CLI?", "Open sftp>", "Cancel"):
+            FG.append((qssh.arguments(machine, "sftp"), f"SFTP · {machine['name']} · put uploads, get downloads", "network"))
+        return ""
+    remote_dir = out.strip().splitlines()[-1]
+    note_msg = ""
+    while True:
+        rc, out, err = _rsh(f"ls -1Ap {shlex.quote(remote_dir)}")
+        dirs, files = [], []
+        if rc == 0:
+            for ln in out.splitlines():
+                if not ln or ln in ("./", "../"):
+                    continue
+                if ln.endswith("/"):
+                    dirs.append(ln[:-1])
+                else:
+                    files.append(ln)
+            dirs.sort(key=str.lower)
+            files.sort(key=str.lower)
+        else:
+            note_msg = (err or "Could not list directory").strip()[:80]
+        opts = [
+            "✔ Done (close SFTP)",
+            "⬆ Upload local file or folder here...",
+            "📁 ..  (parent folder)",
+            "➕ New remote folder...",
+            "💻 Raw sftp> CLI (advanced)",
+        ]
+        meta = [("done", None), ("upload", None), ("up", None), ("mkdir", None), ("raw", None)]
+        for d_ in dirs:
+            opts.append(f"📁 {d_}/")
+            meta.append(("dir", d_))
+        for f_ in files:
+            opts.append(f"📄 {f_}")
+            meta.append(("file", f_))
+        title = f"SFTP · {machine['name']} · {remote_dir}" + (f" · {note_msg}" if note_msg else "")
+        idx = pick_list(scr, title, opts)
+        if idx is None or meta[idx][0] == "done":
+            return note_msg
+        kind, target_name = meta[idx]
+        note_msg = ""
+        if kind == "up":
+            parent = posixpath.dirname(remote_dir.rstrip("/")) or "/"
+            remote_dir = parent
+        elif kind == "dir":
+            remote_dir = posixpath.join(remote_dir, target_name)
+        elif kind == "raw":
+            FG.append((qssh.arguments(machine, "sftp"), f"SFTP · {machine['name']} · put uploads, get downloads", "network"))
+            return ""
+        elif kind == "mkdir":
+            new_d = ask_line(scr, f"New folder name in {remote_dir}")
+            if new_d and new_d.strip():
+                r_mk, _, e_mk = _rsh(f"mkdir -p {shlex.quote(posixpath.join(remote_dir, new_d.strip()))}")
+                note_msg = f"Created {new_d.strip()}" if r_mk == 0 else (e_mk.strip()[:80] or "mkdir failed")
+        elif kind == "upload":
+            local_path = _local_pick()
+            if local_path:
+                remote_target = f"{host}:{shlex.quote(remote_dir.rstrip('/') + '/')}"
+                try:
+                    r_up = subprocess.run(scp_base + ["-r", local_path, remote_target],
+                                           capture_output=True, text=True, timeout=120)
+                    note_msg = (f"Uploaded {os.path.basename(local_path)}" if r_up.returncode == 0
+                                else "Upload failed: " + (r_up.stderr.strip()[:80] or "scp returned an error"))
+                except (OSError, subprocess.SubprocessError) as error:
+                    note_msg = "Upload failed: " + str(error)[:80]
+        elif kind == "file":
+            rpath = posixpath.join(remote_dir, target_name)
+            proj_name = os.path.basename(DIR) or "project"
+            fi = pick_list(scr, f"{target_name}  ({rpath})", [
+                f"⬇ Download to project folder ({proj_name})",
+                "⬇ Download to ~/Downloads",
+                "⬇ Download to custom folder...",
+                "👁 View file (first 200 lines)",
+                "🗑 Delete remote file",
+                "Back",
+            ])
+            if fi in (0, 1, 2):
+                if fi == 0:
+                    dst_dir = DIR
+                elif fi == 1:
+                    dst_dir = os.path.expanduser("~/Downloads")
+                else:
+                    dst_dir = ask_line(scr, "Download into local folder", DIR)
+                    if not dst_dir:
+                        continue
+                    dst_dir = os.path.expanduser(dst_dir)
+                os.makedirs(dst_dir, exist_ok=True)
+                dst_path = os.path.join(dst_dir, target_name)
+                remote_source = f"{host}:{shlex.quote(rpath)}"
+                try:
+                    r_dl = subprocess.run(scp_base + [remote_source, dst_path],
+                                          capture_output=True, text=True, timeout=120)
+                    note_msg = (f"Downloaded -> {dst_path}" if r_dl.returncode == 0
+                                else "Download failed: " + (r_dl.stderr.strip()[:80] or "scp returned an error"))
+                except (OSError, subprocess.SubprocessError) as error:
+                    note_msg = "Download failed: " + str(error)[:80]
+            elif fi == 3:
+                rc_v, out_v, err_v = _rsh(f"head -n 200 {shlex.quote(rpath)}")
+                if rc_v == 0:
+                    vp = os.path.join(OUT, "sftp-view.txt")
+                    open(vp, "w").write(out_v)
+                    FG.append((["less", vp], f"{target_name} on {machine['name']} (Press Q to go back to QPick)"))
+                    return ""
+                note_msg = (err_v or "Could not read file").strip()[:80]
+            elif fi == 4:
+                if yes_no(scr, f"Delete {rpath} on {machine['name']}?", "Delete", "Keep"):
+                    rc_d, _, err_d = _rsh(f"rm -f {shlex.quote(rpath)}")
+                    note_msg = f"Deleted {target_name}" if rc_d == 0 else (err_d.strip()[:80] or "Delete failed")
+
 def ssh_sessions_menu(scr, worker=None):
     hosts = [name for name, machine in M.items() if machine["ssh"]]
     options = ["New SSH terminal", "New SFTP terminal", "SSH in this terminal", "SFTP in this terminal",
@@ -857,13 +1019,15 @@ def ssh_sessions_menu(scr, worker=None):
             import shlex
             copy_to_clipboard(shlex.join(qssh.arguments(machine)))
             return "SSH command copied"
-        binary = "sftp" if selected in (1, 3) else "ssh"
+        if selected in (1, 3):
+            return interactive_sftp(scr, machine)
+        binary = "ssh"
         argv = qssh.arguments(machine, binary)
         title = binary.upper() + " · " + machine["name"]
-        if selected in (0, 1):
+        if selected == 0:
             qssh.launch(OUT, title, argv)
             return title + " opened in Terminal"
-        FG.append((argv, title + (" · put uploads, get downloads" if binary == "sftp" else ""), "network"))
+        FG.append((argv, title, "network"))
         return ""
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         return str(error)
@@ -2204,7 +2368,10 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False, perm_mode=None):
     }
     if worker in M:
         approval = {"full": "yolo", "ask": "default", "edits": "auto-edit", "read-only": "plan"}.get(perm, "yolo")
-        argv = ["env", "QBACKEND=" + worker, os.path.join(BIN, "qcode"), root, "--approval-mode", approval, "-i"]
+        model = compaction_model(worker, ids[0] if ids and ids[0] != "session" else None)
+        threshold = autocompact_threshold(worker, model, ids[0] if ids and ids[0] != "session" else None) or 50
+        argv = ["env", "QBACKEND=" + worker, "QAUTOCOMPACT=" + str(threshold),
+                os.path.join(BIN, "qcode"), root, "--approval-mode", approval, "-i"]
     else:
         argv = list(commands.get(worker, {}).get(perm) or commands.get(worker, {}).get("full", []))
         if worker == "claude" and settings["instructions"] != "native":
@@ -2219,6 +2386,10 @@ def interactive_ticket(scr, worker, ids, unsandboxed=False, perm_mode=None):
         argv += ["-i", prompt]
     else:
         argv += [prompt]
+    if worker == "claude":
+        model = compaction_model(worker, ids[0] if ids and ids[0] != "session" else None)
+        threshold = autocompact_threshold(worker, model, ids[0] if ids and ids[0] != "session" else None) or 50
+        argv = ["env", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + str(threshold)] + argv
     meta = {"interactive_worker": worker, "interactive_ids": list(ids)}
     FG.append((["sh", "-c", 'cd "$1" && shift && exec "$@"', "qpick", root, *argv],
                f"Interactive ({perm}) {worker} · {', '.join(ids)}", meta))
@@ -2395,6 +2566,100 @@ def import_ticket_file(scr, ticket=None):
     except (OSError, ValueError) as error:
         return "Import failed: " + str(error)
 
+def autocompact_model_key(model):
+    return hashlib.sha256(model.encode("utf-8")).hexdigest()[:16]
+
+def autocompact_path(worker, model=None, ticket=None):
+    if ticket and re.fullmatch(r"(?:PT|NEW)-\d+", ticket):
+        return os.path.join(OUT, "autocompact.session." + ticket)
+    if model:
+        return os.path.join(OUT, "autocompact.model.%s.%s" % (worker, autocompact_model_key(model)))
+    return os.path.join(OUT, "autocompact." + worker)
+
+def autocompact_threshold(worker, model=None, ticket=None):
+    paths = []
+    if ticket: paths.append(autocompact_path(worker, ticket=ticket))
+    if model: paths.append(autocompact_path(worker, model=model))
+    paths.append(autocompact_path(worker))
+    for path in paths:
+        try:
+            value = int(open(path).read().strip())
+            if 1 <= value < 100: return value
+        except (OSError, ValueError):
+            continue
+    return 50 if worker in ("claude", *M) else None
+
+def compaction_model(worker, ticket=None):
+    model = qlimits.selected_model(OUT, worker, ticket) if ticket else (
+        M[worker]["model"] if worker in M else helper_model(worker))
+    if model in ("", "default"):
+        if worker in M: return M[worker]["model"]
+        if worker == "claude": return "sonnet"
+    return model
+
+def save_autocompact_threshold(worker, model, ticket, scope, value):
+    if worker not in ("claude", *M):
+        return "This agent manages its own compaction"
+    if scope == "session":
+        if not ticket or not re.fullmatch(r"(?:PT|NEW)-\d+", ticket):
+            return "No active ticket session to configure"
+        path = autocompact_path(worker, ticket=ticket)
+    elif scope == "model":
+        path = autocompact_path(worker, model=model)
+    else:
+        path = autocompact_path(worker)
+    try:
+        if value is None:
+            os.remove(path)
+        else:
+            qartifacts.atomic(Path(path), str(value) + "\n")
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        return "Could not save compaction setting: " + str(error)
+    target = {"session": "this ticket session (next run)",
+              "model": model or "this model", "worker": worker}[scope]
+    return ("Removed override for " if value is None else "Saved %d%% for " % value) + target
+
+def autocompact_settings_dialog(scr, worker, ticket):
+    if worker not in ("claude", *M):
+        return "This agent manages its own compaction"
+    model = compaction_model(worker, ticket)
+    scopes = ([("This ticket session · next run", "session")] if ticket else [])
+    scopes += [("This model · " + (model or "default"), "model"),
+               ("All models for this agent", "worker")]
+    scope_idx = pick_list(scr, "Set autocompact scope", [label for label, _ in scopes])
+    if scope_idx is None: return ""
+    scope = scopes[scope_idx][1]
+    current = autocompact_threshold(worker, model, ticket if scope == "session" else None)
+    value = ask_line(scr, "Compact at context percentage (1–99, or inherit)", str(current or 50))
+    if value is None: return ""
+    if value.strip().lower() == "inherit":
+        return save_autocompact_threshold(worker, model, ticket, scope, None)
+    if not value.isdecimal() or not 1 <= int(value) < 100:
+        return "Enter a whole percentage from 1 to 99, or inherit"
+    return save_autocompact_threshold(worker, model, ticket, scope, int(value))
+
+def compact_command_dialog(scr, worker, ticket):
+    if worker == "gemini":
+        pick_list(scr, f"Compact command · {ticket or worker}", [
+            "Use Antigravity's session controls to compact.",
+            "A queued headless ticket cannot receive a live compact command.",
+        ])
+        return ""
+    if worker not in ("claude", *M):
+        return "This agent manages its own compaction"
+    command = "/compress" if worker in M else "/compact"
+    status = "This ticket is running headlessly and cannot receive a live slash command."
+    if ticket and wstate(worker)["cur"] != ticket:
+        status = "This ticket is queued; slash commands are available only in an interactive session."
+    pick_list(scr, f"Compact command · {ticket or worker}", [
+        "Enter " + command + " inside an interactive " + worker + " session.",
+        status,
+        "Autocompact settings can apply to this ticket's next run.",
+    ])
+    return ""
+
 def context_status(worker, ticket):
     if not ticket: return "idle", False
     log = tail(os.path.join(OUT, ticket + ".log"), 50)
@@ -2407,10 +2672,8 @@ def context_status(worker, ticket):
             context = cache.get("context_window", {})
             window = context.get("context_window_size") or 0
             used = round(window * (context.get("used_percentage") or 0) / 100)
-    threshold = None
-    if worker in ("claude", *M):
-        try: threshold = int(open(os.path.join(OUT, "autocompact." + worker)).read())
-        except (OSError, ValueError): threshold = 50
+    model = compaction_model(worker, ticket)
+    threshold = autocompact_threshold(worker, model, ticket)
     compact = "compact at %d%%" % threshold if threshold else "CLI manages compaction"
     if not window: return "context unreported · " + compact, False
     percent = used * 100 / window
@@ -2454,30 +2717,24 @@ def subagent_menu(scr, ticket=None, worker=None):
 def context_menu(scr, preferred=None):
     workers = [preferred] + [b for b in WORKERS if b != preferred] if preferred else WORKERS
     states = {b: wstate(b) for b in workers}
+    PICKSTART[0] = 0
     def label(b):
         ticket = states[b]["cur"]
         status, warning = context_status(b, ticket)
-        model = qlimits.selected_model(OUT, b, ticket) if ticket else helper_model(b)
+        model = compaction_model(b, ticket)
         return "%s%s · %s · %s · %s" % ("! " if warning else "", b, model, ticket or "idle", status)
     choice = pick_list(scr, "Context windows", [label(b) for b in workers])
     if choice is None: return ""
     worker = workers[choice]
     ticket = states[worker]["cur"]
     options = ["Show manual compact command"]
-    if worker in ("claude", *M): options.insert(0, "Compact earlier on the next run")
+    can_autocompact = worker in ("claude", *M)
+    if can_autocompact: options.insert(0, "Autocompact settings · session / model / agent")
     action = pick_list(scr, label(worker), options)
     if action is None: return ""
-    if options[action].startswith("Compact earlier"):
-        value = ask_line(scr, "Compact at percentage used (1–99)", "40")
-        if not value or not value.isdecimal() or not 1 <= int(value) < 100: return ""
-        with open(os.path.join(OUT, "autocompact." + worker), "w") as file: file.write(value + "\n")
-        return worker + " will compact at " + value + "% on its next run"
-    command = "/compress" if worker in M else "/compact"
-    if worker == "gemini":
-        return "Use Antigravity's session controls. The active headless run cannot receive a compact command."
-    pick_list(scr, "In the same interactive session, enter " + command,
-              ["Queued headless runs cannot receive an interactive compact command."])
-    return ""
+    if can_autocompact and action == 0:
+        return autocompact_settings_dialog(scr, worker, ticket)
+    return compact_command_dialog(scr, worker, ticket)
 
 def files_menu(scr, ticket=None):
     import shlex
@@ -3282,13 +3539,27 @@ def say(text, who="mac"):
         NEWOUT["all"] += 1; NEWOUT[who.strip()] += 1
         with LOGLOCK: LOG.append("%s %-7s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), who, l.rstrip()))
 
-def sh(argv, who="mac", shell=False, timeout=1800, quiet=False):
+def sh(argv, who="mac", shell=False, timeout=1800, quiet=False, stdin_text=None):
     """run a command, copy what it prints to Control, return (exit code, text)"""
     if not quiet: say("$ " + (argv if shell else " ".join(argv)), who)
     out = []
     try:
-        p = subprocess.Popen(argv, shell=shell, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        p = subprocess.Popen(
+            argv,
+            shell=shell,
+            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
         t = threading.Timer(timeout, p.kill); t.start()
+        if stdin_text is not None and p.stdin is not None:
+            try:
+                p.stdin.write(stdin_text + "\n")
+                p.stdin.close()
+            except OSError:
+                pass
         for l in p.stdout:
             out.append(l)
             if not quiet: say(l, who)
@@ -3304,7 +3575,7 @@ def remote(m, cmd, **k):
     if not M[m]["ssh"]:
         say("This machine is configured as a model endpoint only", m)
         return 1, ""
-    return sh(SSH + qssh.arguments(M[m])[1:] + [cmd], m, **k)
+    return sh(SSH + qssh.arguments(M[m])[1:] + ["/bin/sh", "-s"], m, stdin_text=cmd, **k)
 
 def model_api(m):
     return M[m].get("endpoint") or ("http://127.0.0.1:%d/v1" % M[m]["port"])
@@ -3652,8 +3923,32 @@ for k in LIMITS: os.environ.setdefault(ENVK[k], LIMITS[k][0])
 
 CHAT = {}   # per machine: the running conversation for q questions
 def chat(m, text):
-    o, text = opts(text); th = o.get("think") or os.environ.get("QTHINK", "off")
     hist = CHAT.setdefault(m, [{"role": "system", "content": "You are helping the founder of the liz-dev project. Answer briefly and plainly. If a question is unclear, ask one short clarifying question back."}])
+    if text.strip() == "/compact":
+        if len(hist) == 1:
+            say("no model conversation to compact yet", m)
+            return
+        compact_request = {
+            "model": M[m]["model"],
+            "messages": hist + [{"role": "user", "content":
+                "Compact the conversation so far into a concise working summary. Preserve decisions, constraints, names, and unresolved questions. Do not answer the original question."}],
+            "max_tokens": 1200,
+            **think("off"),
+        }
+        try:
+            body = json.dumps(compact_request).encode()
+            request = urllib.request.Request(model_api(m) + "/chat/completions", body,
+                                             {"Content-Type": "application/json"})
+            response = json.load(urllib.request.urlopen(request, timeout=900))
+            summary_text = response["choices"][0]["message"].get("content") or ""
+            if not summary_text: raise ValueError("the model returned an empty summary")
+            latest = hist[-2:] if len(hist) > 2 else hist[1:]
+            hist[:] = [hist[0], {"role": "assistant", "content": "Conversation summary:\n" + summary_text}, *latest]
+            say("model conversation compacted; its summary is retained for the next question", m)
+        except (OSError, ValueError, KeyError, IndexError, urllib.error.URLError) as error:
+            say("could not compact model conversation: " + str(error), m)
+        return
+    o, text = opts(text); th = o.get("think") or os.environ.get("QTHINK", "off")
     hist.append({"role": "user", "content": text}); say("you: " + text, m)
     body = json.dumps(dict({"model": M[m]["model"], "messages": hist[-21:], "max_tokens": int(o.get("tokens") or (900 if th == "off" else 4000))}, **think(th))).encode()
     try:
@@ -3930,7 +4225,7 @@ def ask_box(scr, prompt, default="", allow_newlines=False):
                 pass
             scr.refresh()
             try:
-                c = scr.getch()
+                c = scr.get_wch()
             except KeyboardInterrupt:
                 c = 3
             if (allow_newlines and c in (4, 19, curses.KEY_F2)) or (not allow_newlines and c in (curses.KEY_ENTER, 10, 13)):
@@ -3948,7 +4243,7 @@ def ask_box(scr, prompt, default="", allow_newlines=False):
                     if not allow_newlines:
                         clean = " ".join(clean.splitlines())
                     for ch in clean:
-                        if ch == "\n" or 32 <= ord(ch) < 127:
+                        if ch == "\n" or ch.isprintable():
                             buf.insert(pos, ch)
                             pos += 1
                 continue
@@ -3959,7 +4254,7 @@ def ask_box(scr, prompt, default="", allow_newlines=False):
                     if not allow_newlines:
                         clean = " ".join(clean.splitlines())
                     for ch in clean:
-                        if ch == "\n" or 32 <= ord(ch) < 127:
+                        if ch == "\n" or ch.isprintable():
                             buf.insert(pos, ch)
                             pos += 1
                 continue
@@ -4002,6 +4297,9 @@ def ask_box(scr, prompt, default="", allow_newlines=False):
                 target_r = min(len(vlines) - 1, crow + box_h)
                 s, e, _ = vlines[target_r]
                 pos = min(e, s + ccol)
+            elif isinstance(c, str) and c.isprintable():
+                buf.insert(pos, c)
+                pos += 1
             elif 32 <= c < 127:
                 buf.insert(pos, chr(c))
                 pos += 1
@@ -4045,7 +4343,7 @@ def ask_line(scr, prompt, default=""):
                 row(yy + 3, TL[4] + hint.rjust(bw - 2, TL[1]) + TL[5], C["key"])
             except curses.error: pass
             scr.refresh()
-            c = scr.getch()
+            c = scr.get_wch()
             if c in (curses.KEY_ENTER, 10, 13): return txt.strip() or default
             if c == 27:
                 pasted = _read_esc_or_paste(scr)
@@ -4063,7 +4361,9 @@ def ask_line(scr, prompt, default=""):
                 txt = ""
                 continue
             if c in (curses.KEY_BACKSPACE, 127, 8): txt = txt[:-1]
-            elif 32 <= c < 127: txt += chr(c)
+            elif isinstance(c, str):
+                if c.isprintable() and len(txt) < 8192: txt += c
+            elif 32 <= c < 127 and len(txt) < 8192: txt += chr(c)
     finally:
         if sys.stdout.isatty():
             try:
@@ -5272,9 +5572,10 @@ def pick_worker(scr, title, both=True, allow_locked=False):
     hard = [worker_hard_blocked(worker) if worker != "both" else bool(blocks[idx]) for idx, (worker, _) in enumerate(ws)]
     soft = [bool(blocks[idx]) and not hard[idx] for idx in range(len(ws))]
     labels = [
-        label + ((" · [select to raise cap] · " + reason) if is_soft else (" · " + reason if reason else ""))
-        for (_, label), reason, is_soft in zip(ws, blocks, soft)
+        worker_label(worker, label) + ((" · [select to raise cap] · " + reason) if is_soft else (" · " + reason if reason else ""))
+        for (worker, label), reason, is_soft in zip(ws, blocks, soft)
     ]
+    PICKSTART[0] = next((idx for idx, (worker, _) in enumerate(ws) if worker == default_agent()), 0)
     choice = pick_list(scr, title, labels,
                        disabled=[i for i, h in enumerate(hard) if h and not allow_locked])
     if choice is None: return None
@@ -5490,11 +5791,11 @@ Tickets
 Control    scroll output, filter with 1-9/0, and type a command at the prompt; Enter runs it;
            Ctrl-B / Ctrl-F recall the earlier / later command; Home = oldest, End = newest
 Server     Up/Down choose, Enter runs (models, context sizes, health, demo and site server, fans, commit, land, push)
-Sophie / 3060 tabs   q ask that model questions (a conversation; Esc ends)  i interactive Qwen Code session  v verbose ticket log
-                     s start  x stop  r restart  c reconnect  t status  z shell"""
+Sophie / 3060 tabs   a ask a one-time question (Esc cancels)  Enter model actions (/compact, default agent, settings)
+                     i interactive Qwen Code session  v verbose ticket log  s start  x stop  r restart  c reconnect  t status  z shell"""
 HELP = """Commands (m = sophie or 3060):
   menu (list the Server screen commands) | menu N | or type the start of one   ! cmd  run on the Mac
-  context [N [now]]  Sophie context size   autocompact [PCT] [worker]   compact (how to compact now)
+  context [N [now]]  Sophie context size   autocompact [PCT] [worker]   compact (headless ticket limitation)
   send m|both PT-1 PT-2 ..     queue tickets for a machine (both = shared out in turn)
   note PT-1 <instructions>     your own instructions for a ticket, added to what Qwen is told (note PT-1 alone removes them)
   redo PT-1                    set an earlier result aside so the ticket can be sent again
@@ -5690,9 +5991,10 @@ def command0(text):
                 say("autocompact %-8s %s" % (x, v))
             say("change with: autocompact 40 [worker...]")
     elif c == "compact":
-        say("compact now: a ticket runs as one headless call, which cannot be compacted from outside. "
-            "In an interactive shell ([), type /compress in Qwen Code or /compact in Claude Code or Copilot. "
-            "For tickets, autocompact sets the point at which they compact themselves.")
+        say("Headless ticket runs cannot receive an interactive slash command. "
+            "On a model tab, press Enter → Compact this chat (/compact) to summarize that chat; "
+            "in an interactive CLI, use /compress in Qwen Code or /compact in Claude Code or Copilot. "
+            "For tickets, Y → Autocompact settings applies a threshold per session, model, or agent.")
     elif c.startswith("!") or c == "$":   # a Mac shell command, as with mac
         sh(text.lstrip("!$ ").strip(), shell=True) if text.lstrip("!$ ").strip() else say("give a command")
     else:
@@ -5702,8 +6004,27 @@ def command0(text):
         elif hit: say("which one? " + " | ".join(x[1] for x in hit[:8]))
         else: say("not understood: %s   (type help; server lists the Server commands; ! runs a Mac command)" % text)
 
-HEALTH = r"""echo "== $(hostname): $(uptime | sed 's/.*load/load/')"; echo "CPU: $(nproc) threads, busiest:"; ps -eo pcpu,rss,comm --sort=-pcpu | head -4 | awk 'NR>1{printf "   %5s%%  %6.1f GB  %s\n",$1,$2/1048576,$3}'
-free -h | awk '/Mem:/{print "RAM: "$3" used of "$2", "$7" available"} /Swap:/{print "swap: "$3" used of "$2}'
+HEALTH = r"""host=$(hostname 2>/dev/null || echo remote)
+echo "== $host =="
+if command -v uptime >/dev/null 2>&1; then uptime; fi
+threads=$(nproc 2>/dev/null)
+[ -n "$threads" ] || threads=$(getconf _NPROCESSORS_ONLN 2>/dev/null)
+[ -n "$threads" ] || threads=$(sysctl -n hw.ncpu 2>/dev/null)
+echo "CPU: ${threads:-unknown} threads, busiest:"
+if ps -eo pcpu,rss,comm --sort=-pcpu >/dev/null 2>&1; then
+    ps -eo pcpu,rss,comm --sort=-pcpu | awk 'NR>1 && NR<=5{printf "   %5s%%  %s KB  %s\n",$1,$2,$3}'
+elif ps -A -o pcpu,rss,comm >/dev/null 2>&1; then
+    ps -A -o pcpu,rss,comm | sort -rn | awk 'NR>1 && NR<=5{printf "   %5s%%  %s KB  %s\n",$1,$2,$3}'
+else
+    echo "   process list unavailable"
+fi
+if command -v free >/dev/null 2>&1; then
+    free -h | awk '/Mem:/{print "RAM: "$3" used of "$2", "$7" available"} /Swap:/{print "swap: "$3" used of "$2}'
+elif command -v vm_stat >/dev/null 2>&1; then
+    vm_stat 2>/dev/null | awk '/Pages free:/{print "RAM: "$3" free pages"}'
+else
+    echo "RAM: usage unavailable"
+fi
 if command -v lspci >/dev/null; then lspci | grep -Ei "(VGA|3D controller|Display controller).*(AMD|ATI|NVIDIA)" | sed 's/^/GPU detected: /'; fi
 if command -v rocm-smi >/dev/null; then rocm-smi --showproductname --showuse --showtemp 2>/dev/null; fi
 if command -v nvidia-smi >/dev/null; then nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,fan.speed,power.draw --format=csv,noheader | sed 's/^/GPU: /'; fi
@@ -6098,24 +6419,38 @@ def send_ticket_to_check(ticket, worker, reason):
 def progress_queue_menu(scr, worker, ticket):
     state = wstate(worker)
     if state["cur"] == ticket:
-        selected = pick_list(scr, f"{ticket} · in hand on {worker}", [
-            "Interactive mode (drop into agent session · change permissions & model)",
-            "Follow live log (streams as it comes in · Ctrl-C returns)",
-            "View ticket details and log", "Message ticket", "Ask for ETA",
-            "Resume queue" if state["hold"] else "Pause after this ticket",
-            "Stop this ticket and keep the queue"])
+        choices = [
+            ("Interactive mode (drop into agent session · change permissions & model)", "interactive"),
+            ("Follow live log (streams as it comes in · Ctrl-C returns)", "live-log"),
+            ("View ticket details and log", "details"),
+            ("Message ticket", "message"),
+            ("Ask for ETA", "eta"),
+        ]
+        if worker in ("claude", *M):
+            choices += [
+                ("Autocompact settings · this ticket / model / agent", "autocompact"),
+                ("Show compact command for an interactive session", "compact"),
+            ]
+        choices += [
+            ("Resume queue" if state["hold"] else "Pause after this ticket", "toggle-hold"),
+            ("Stop this ticket and keep the queue", "halt"),
+        ]
+        selected = pick_list(scr, f"{ticket} · in hand on {worker}", [label for label, _ in choices])
         if selected is None: return ""
-        if selected == 0:
+        action = choices[selected][1]
+        if action == "interactive":
             return interactive_session_dialog(scr, worker, [ticket], stop_active=True)
-        if selected == 1:
+        if action == "live-log":
             log_file = os.path.join(OUT, ticket + ".log")
             FG.append((["sh", "-c", 'touch "$1" && echo "=== Live log for $2 (Ctrl-C returns to QPick) ===" && tail -n 100 -f "$1"',
                         "qpick", log_file, ticket], f"{ticket}: live log (Ctrl-C returns to QPick)"))
             return ""
+        if action in ("autocompact", "compact"):
+            return _queue_action(scr, worker, ticket, state, action)
         if wstate(worker)["cur"] != ticket: return ticket + " is no longer running"
-        if selected in (3, 4): return session_message(scr, worker, ticket, eta=selected == 4)
-        if selected == 2: return _queue_action(scr, worker, ticket, state, "details")
-        return _queue_action(scr, worker, ticket, state, "toggle-hold" if selected == 5 else "halt")
+        if action in ("message", "eta"):
+            return session_message(scr, worker, ticket, eta=action == "eta")
+        return _queue_action(scr, worker, ticket, state, action)
     if ticket not in state["queue"]: return ticket + " is no longer queued"
     choices = [
         ("View ticket details and log", "details"),
@@ -6128,6 +6463,11 @@ def progress_queue_menu(scr, worker, ticket):
         (("Resume this agent's queue" if state["hold"] else
           "Pause after the current ticket" if state["cur"] else "Pause this agent's queue"), "toggle-hold"),
     ]
+    if worker in ("claude", *M):
+        choices += [
+            ("Autocompact settings · this ticket / model / agent", "autocompact"),
+            ("Show compact command for an interactive session", "compact"),
+        ]
     if state["cur"]:
         choices.append(("Stop the active ticket now; keep the rest of the queue", "halt"))
     choices += [
@@ -6156,6 +6496,13 @@ def _queue_action(scr, worker, ticket, state, action):
             details.write(body)
         FG.append((["less", "+G", filename], "%s: details and log (q comes back)" % ticket))
         return ""
+    if action in ("autocompact", "compact"):
+        latest = wstate(worker)
+        if ticket != latest["cur"] and ticket not in latest["queue"]:
+            return ticket + " is no longer active or queued on " + worker
+        if action == "autocompact":
+            return autocompact_settings_dialog(scr, worker, ticket)
+        return compact_command_dialog(scr, worker, ticket)
     if action == "clear":
         if not queue:
             return "%s's queue is already empty" % worker
@@ -6732,6 +7079,40 @@ def gquick(d, *a):
 FKEYS = {48: None, 49: None, 50: "sophie", 51: "3060", 52: "mac", 53: "people", 54: "ssh", 55: "s-soph", 56: "s-3060", 57: "s-mac"}
 FNAME = {None: "all", "sophie": "Sophie", "3060": "3060", "mac": "system messages", "ssh": "all ssh and shell sessions you started", "s-soph": "ssh session on Sophie", "s-3060": "ssh session on the 3060", "s-mac": "shell on this Mac", "people": "you and the system (not machines or sessions)"}
 WORKERS = [*NAMES, *HELPERS]
+def default_agent():
+    worker = PROJECT.get("default_agent")
+    return worker if worker in WORKERS else None
+
+def default_agent_action(worker):
+    current = default_agent()
+    if current == worker:
+        return "Remove default agent"
+    return "Set as default agent" + (" · replaces " + current if current else "")
+
+def set_default_agent(worker):
+    if worker is not None and worker not in WORKERS:
+        return "That agent is no longer configured"
+    try:
+        config = qproject.read()
+        project = config.get("projects", {}).get(PROJECT_KEY)
+        if not isinstance(project, dict):
+            return "Could not find this project's settings"
+        if worker is None:
+            project.pop("default_agent", None)
+        else:
+            project["default_agent"] = worker
+        qproject.save(config)
+    except (OSError, ValueError) as error:
+        return "Could not save the default agent: " + str(error)
+    if worker is None:
+        PROJECT.pop("default_agent", None)
+    else:
+        PROJECT["default_agent"] = worker
+    return "Default agent cleared" if worker is None else worker + " is now the default agent"
+
+def worker_label(worker, label):
+    return ("★ Default · " if worker == default_agent() else "") + label
+
 def wstate(b):
     def rd(f):
         try: return open(os.path.join(OUT, f)).read().split()
@@ -7603,11 +7984,12 @@ def ui(scr, rows):
             if IMODE[0] is not None: put(h - NBAR[0] - 1, 0, ("answer %s> %s_   (Enter sends, Esc ends)" % (IMODE[0], itext[0])).ljust(w - 1), curses.A_REVERSE)
         else:
             m = NAMES[msel]; s = STATE[m]; qf = os.path.join(OUT, "queue." + m)
+            asking = QMODE.get(m) is not None
             if machines_columns:
                 page_end = machine_page_start + len(machine_columns)
                 put(5, 0, "%d machines · selected %d/%d: %s · columns %d-%d · Up/Down selects"
                     % (len(NAMES), msel + 1, len(NAMES), M[name]["name"], machine_page_start + 1, page_end), C["info"] | curses.A_BOLD)
-                cw = w // len(machine_columns); bottom = h - NBAR[0]
+                cw = w // len(machine_columns); bottom = h - NBAR[0] - (1 if asking else 0)
                 for ci, machine in enumerate(machine_columns):
                     x = ci * cw; width = cw if ci == len(machine_columns) - 1 else cw - 1
                     def cput(row, text, attr=0):
@@ -7640,7 +8022,7 @@ def ui(scr, rows):
                     f"SSH    : {M[m]['ssh'] or 'API only'}",
                 ])
                 last = curt or next((l.split("\t")[0] for l in reversed(tail(os.path.join(OUT, "summary.tsv"), 200)) if l.split("\t")[4:5] == [m]), "")
-                bottom = h - NBAR[0] - 1
+                bottom = h - NBAR[0] - (2 if asking else 1)
                 if VERB.get(m):   # the whole log of the ticket in hand (or the last one), then this machine's runner log
                     lines = (["== ticket %s%s ==" % (last, " (working now)" if curt else " (last finished)")] + tail(os.path.join(OUT, last + ".log"), 4000) if last else ["no ticket yet"]) \
                             + ["== runner ==" ] + tail(os.path.join(OUT, "runner.%s.log" % m), 200) + ["== check on Sophie =="] + (tail(os.path.join(OUT, last + ".check"), 60) if last else [])
@@ -7651,13 +8033,18 @@ def ui(scr, rows):
                 else:
                     mid = my + max(4, (bottom - my) // 2)
                     draw_section(put, my, w, "Current Ticket Log", last or "none")
-                    ticket_lines = wrap_log_lines(tail(os.path.join(OUT, (curt or last) + ".log"), max(1, mid - my - 3)) if (curt or last) else [], w - 2)
-                    for i, l in enumerate(ticket_lines[:max(1, mid - my - 3)]):
+                    tkt_rows = max(1, mid - my - 3)
+                    ticket_lines = wrap_log_lines(tail(os.path.join(OUT, (curt or last) + ".log"), tkt_rows * 4) if (curt or last) else [], w - 2)
+                    for i, l in enumerate(ticket_lines[-tkt_rows:]):
                         put(my + 2 + i, 0, l, auto_scroll=False)
                     draw_section(put, mid, w, f"Activity & Replies · {m}")
                     loglines(mid + 2, bottom, only=m, back=BACK.get(name, 0))
                 put(bottom, 0, (" working on: %s   |   queued: %s" % (curt or "nothing", " ".join(tail(qf, 30)) or "nothing")).ljust(w - 1), C["bar"] or curses.A_REVERSE)
-                if QMODE.get(m) is not None: put(h - 1, 0, "ask %s> %s_   (Enter sends, Esc ends questions)" % (m, QMODE[m]), curses.A_REVERSE)
+            if asking:
+                prompt_lbl = f"ask {M[m]['name']}> "
+                prompt_hint = "   Enter sends · PgUp/PgDn scroll · Esc exits"
+                in_w = max(8, w - 1 - len(prompt_lbl) - len(prompt_hint) - 1)
+                put(h - NBAR[0] - 1, 0, (prompt_lbl + QMODE[m][-in_w:] + "_" + prompt_hint).ljust(w - 1), curses.A_REVERSE, auto_scroll=False)
         hint = ("Tab: back to the list" if name == "Tickets" and detail else "Enter keeps the search, Esc clears it" if name == "Tickets" and searching
                 else "v: back to the normal view" if mt0 and VERB.get(mt0) and QMODE.get(mt0) is None else "")
         if not hint and not (mt0 and QMODE.get(mt0) is not None):   # always show the keys that matter on this screen
@@ -7855,7 +8242,15 @@ def ui(scr, rows):
                                                       if it["id"] == manual["id"]), 0)
                     tab = TABS.index("Check")
                     continue
-        raw = bool(PEND); scr.refresh(); k = PEND.pop(0) if PEND else scr.getch(); note = ""
+        raw = bool(PEND); scr.refresh()
+        if PEND:
+            k = PEND.pop(0)
+        elif mt0 and QMODE.get(mt0) is not None:
+            try: k = scr.get_wch()
+            except curses.error: k = -1
+        else:
+            k = scr.getch()
+        note = ""
         if not raw and not searching and not typed and IMODE[0] is None and QMODE.get(mt0) is None:
             mapping = PROJECT.get("keymap", {})
             for index, screen in enumerate(TABS):
@@ -7879,7 +8274,42 @@ def ui(scr, rows):
                 continue
         if raw and isinstance(k, tuple): tab = k[0]; name = NAMES[msel] if TABS[tab] == "Machines" and NAMES else TABS[tab]; scr.clear(); raw = bool(PEND); k = PEND.pop(0) if PEND else -1
         if not raw and k in (10, 13, curses.KEY_ENTER) and name == "Git": k = ord("?")   # Enter: what can I do here
-        if k == ord("\\") and not searching and not (name == "Control" and typed) and IMODE[0] is None:
+        if mt0 and QMODE.get(mt0) is not None and k != -1 and k != curses.KEY_MOUSE:
+            if k == 27:
+                pasted = _read_esc_or_paste(scr)
+                if pasted is None:
+                    QMODE.pop(mt0, None)
+                elif pasted:
+                    QMODE[mt0] += " ".join(pasted.replace("\r", "\n").splitlines())
+            elif k in (curses.KEY_ENTER, 10, 13):
+                if QMODE[mt0].strip():
+                    bg(chat, mt0, QMODE[mt0].strip())
+                    BACK[name] = 0
+                QMODE.pop(mt0, None)
+            elif k in (curses.KEY_UP, curses.KEY_PPAGE):
+                BACK[name] = min(BACKMAX[0], BACK.get(name, 0) + (max(1, (h - NBAR[0]) // 3) if k == curses.KEY_PPAGE else 1))
+            elif k in (curses.KEY_DOWN, curses.KEY_NPAGE):
+                BACK[name] = max(0, BACK.get(name, 0) - (max(1, (h - NBAR[0]) // 3) if k == curses.KEY_NPAGE else 1))
+            elif k == curses.KEY_HOME:
+                BACK[name] = BACKMAX[0]
+            elif k == curses.KEY_END:
+                BACK[name] = 0
+            elif k == 22:
+                pasted = paste_from_clipboard()
+                if pasted:
+                    QMODE[mt0] += " ".join(pasted.replace("\r", "\n").splitlines())
+            elif k in (21, 3):
+                QMODE[mt0] = ""
+            elif k in (curses.KEY_BACKSPACE, 127, 8):
+                QMODE[mt0] = QMODE[mt0][:-1]
+            elif isinstance(k, str) and k.isprintable():
+                QMODE[mt0] += k
+            elif 32 <= k < 127:
+                QMODE[mt0] += chr(k)
+            elif k == 17:
+                return
+            continue
+        if k == ord("\\") and not searching and not (name == "Control" and typed) and IMODE[0] is None and QMODE.get(mt0) is None:
             st = stopped_early(); note = "no warnings waiting" if not st else ""
             for d in st:
                 res_w = act_warn(scr, d); scr.clear()
@@ -7893,15 +8323,27 @@ def ui(scr, rows):
                 note = res_w
             continue
         if name == "Progress" and IMODE[0] is not None and k != -1 and k != curses.KEY_MOUSE:
-            if k == 27: IMODE[0] = None; itext[0] = ""
+            if k == 27:
+                pasted = _read_esc_or_paste(scr)
+                if pasted is None:
+                    IMODE[0] = None; itext[0] = ""
+                elif pasted:
+                    itext[0] += " ".join(pasted.replace("\r", "\n").splitlines())
             elif k in (curses.KEY_ENTER, 10, 13):
                 if itext[0].strip():
                     with open(os.path.join(OUT, IMODE[0] + ".answers"), "a") as f: f.write(time.strftime("%H:%M ") + itext[0].strip() + "\n")
                     say("to %s: %s" % (IMODE[0], itext[0].strip()), "you")
+                IMODE[0] = None
+                itext[0] = ""
+            elif k == 22:
+                pasted = paste_from_clipboard()
+                if pasted:
+                    itext[0] += " ".join(pasted.replace("\r", "\n").splitlines())
+            elif k in (21, 3):
                 itext[0] = ""
             elif k in (curses.KEY_BACKSPACE, 127, 8): itext[0] = itext[0][:-1]
             elif 32 <= k < 127: itext[0] += chr(k)
-            elif k in (17, 3): return
+            elif k == 17: return
             continue
         if k == 25 and not searching and QMODE.get(mt0) is None:
             ticket_ = worker_ = None
@@ -8042,15 +8484,6 @@ def ui(scr, rows):
                 continue
             else:
                 HOFF[0] = max(0, min(max(0, WMAX[0] - w + 2), HOFF[0] + (-(w // 3) if k == ord("j") else w // 3))); continue
-        if mt and QMODE.get(mt) is not None:   # typing a question to this machine's model
-            if k == 27: QMODE.pop(mt); continue
-            if k in (curses.KEY_ENTER, 10, 13):
-                if QMODE[mt].strip(): bg(chat, mt, QMODE[mt].strip()); BACK[name] = 0
-                QMODE[mt] = ""; continue
-            if k in (curses.KEY_BACKSPACE, 127, 8): QMODE[mt] = QMODE[mt][:-1]; continue
-            if k == ord("q") and not QMODE[mt]: return   # q on an empty line quits
-            if 32 <= k < 127: QMODE[mt] += chr(k); continue
-            if k in (17, 3): return
         typing_ = (searching and query) or (name == "Control" and typed) or (mt and QMODE.get(mt)) or (IMODE[0] is not None and itext[0])
         if k in (17, 3) or (k == ord("q") and not typing_ and name != "Control"):
             if quit_or_minimize(scr): return   # q / Ctrl-Q opens Minimize or Proper Quit
@@ -8407,8 +8840,10 @@ def ui(scr, rows):
                     hard["auto"] = hard.get(suggestion[0], False)
                     if suggestion[0] in soft:
                         soft.add("auto")
+                PICKSTART[0] = next((idx for idx, (worker, _) in enumerate(route_options)
+                                     if worker == default_agent()), 0)
                 choice = pick_list(scr, "Send %d ticket(s)%s" % (len(ids), " · sensitive-data check" if flagged else ""),
-                                   [label + ((" · [select to raise cap] · " + blocked[worker]) if worker in soft else (" · " + blocked[worker] if blocked.get(worker) else ""))
+                                   [worker_label(worker, label) + ((" · [select to raise cap] · " + blocked[worker]) if worker in soft else (" · " + blocked[worker] if blocked.get(worker) else ""))
                                     for worker, label in route_options],
                                    disabled=[i for i, (worker, _) in enumerate(route_options) if hard.get(worker)])
                 target = route_options[choice][0] if choice is not None else None
@@ -8607,6 +9042,8 @@ def ui(scr, rows):
                 st = wstate(b)
                 h_opts = [
                     (f"Ask {b} a question", "ask"),
+                    (default_agent_action(b), "default"),
+                    ("Context and autocompact settings", "autocompact"),
                     (f"Interactive mode  · drop into {b} session (permissions & model)", "interactive"),
                     (f"Send tickets to {b}", "send"),
                     (f"Change model & effort  · now {helper_model(b)}", "model"),
@@ -8628,7 +9065,11 @@ def ui(scr, rows):
                                [lbl for lbl, _ in h_opts])
                 if hi is not None:
                     h_act = h_opts[hi][1]
-                    if h_act == "ask":
+                    if h_act == "default":
+                        note = set_default_agent(None if default_agent() == b else b)
+                    elif h_act == "autocompact":
+                        note = context_menu(scr, b)
+                    elif h_act == "ask":
                         q_ = ask_line(scr, f"Ask {b}")
                         if q_:
                             bg(command, f"ask {b} {q_}")
@@ -8939,6 +9380,11 @@ def ui(scr, rows):
             elif k == curses.KEY_DOWN: spos += 1
             elif k in (curses.KEY_ENTER, 10, 13):
                 command_text = SERVER[spos][2]
+                if command_text.startswith("sftp "):
+                    mk = command_text.split()[1]
+                    if mk in M:
+                        note = interactive_sftp(scr, M[mk])
+                        continue
                 notify = not command_text.startswith(("ssh ", "sftp ")) and command_text not in ("server open", "demo open")
                 bg(run_server_action, command_text, notify)
                 note = "running: " + command_text
@@ -8951,6 +9397,9 @@ def ui(scr, rows):
                 m_name = M[m]["name"]
                 m_opts = [
                     (f"Ask {m_name} a question", "ask"),
+                    (default_agent_action(m), "default"),
+                    ("Compact this chat (/compact)", "compact"),
+                    ("Autocompact settings", "autocompact"),
                     (f"Interactive coding session on {m_name}", "interactive"),
                     (f"Start model ({m_name})", "start"),
                     (f"Stop model ({m_name})", "stop"),
@@ -8971,11 +9420,20 @@ def ui(scr, rows):
                                [lbl for lbl, _ in m_opts])
                 if mi is not None:
                     m_act = m_opts[mi][1]
-                    if m_act == "ask":
+                    if m_act == "default":
+                        note = set_default_agent(None if default_agent() == m else m)
+                    elif m_act == "compact":
+                        bg(chat, m, "/compact")
+                        note = "Compacting " + m_name + "'s chat (see Control)"
+                    elif m_act == "autocompact":
+                        note = context_menu(scr, m)
+                    elif m_act == "ask":
                         QMODE[m] = ""; BACK[name] = 0
                     elif m_act == "interactive":
                         note = interactive_session_dialog(scr, m, ["session"], stop_active=False)
-                    elif m_act in ("start", "stop", "restart", "health", "status", "reconnect", "ssh", "sftp"):
+                    elif m_act == "sftp":
+                        note = interactive_sftp(scr, M[m])
+                    elif m_act in ("start", "stop", "restart", "health", "status", "reconnect", "ssh"):
                         cmd_m = f"{m_act} {m}"
                         bg(command, cmd_m); note = "running: " + cmd_m
                     elif m_act == "perm":
@@ -9006,6 +9464,8 @@ def ui(scr, rows):
             if k == ord("i"):
                 FG.append((["env", "QBACKEND=" + m, os.path.join(BIN, "qcode"), os.path.expanduser(M[m]["tree"])],
                            "interactive Qwen Code session on %s's model in %s (type /quit or Ctrl-D to come back; the transcript is kept on this tab)" % (m, M[m]["tree"]), m)); continue
+            if k == ord("S"):
+                note = interactive_sftp(scr, M[m]); continue
             if c: bg(command, c); note = "running: " + c
         elif k == 27:
             RESTART_PROJECT[0] = "--select"; return

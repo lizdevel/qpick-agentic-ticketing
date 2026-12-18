@@ -18,7 +18,7 @@ def arguments(machine, binary="ssh"):
         raise ValueError("No valid SSH destination is configured")
     argv = [binary]
     if machine.get("ssh_port"):
-        argv += ["-P" if binary == "sftp" else "-p", str(int(machine["ssh_port"]))]
+        argv += ["-P" if binary in ("sftp", "scp") else "-p", str(int(machine["ssh_port"]))]
     if machine.get("identity"):
         argv += ["-i", os.path.expanduser(machine["identity"])]
     if machine.get("cipher"):

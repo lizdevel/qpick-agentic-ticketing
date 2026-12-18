@@ -23,14 +23,14 @@ def smoke(machines, width):
         tickets = folder / "tickets.csv"
         tickets.write_text("ticket,priority,title,requirements,status\nPT-1000,P0,Example ticket,Draw a prototype,open\nPT-1001,P2,Documentation update,Update guide,open\n")
         config = folder / "test.qpick"
-        config.write_text(json.dumps({"desk": str(folder / "desk"), "active": "ui", "projects": {"ui": {
+        config.write_text(json.dumps({"minimize_app": "off", "desk": str(folder / "desk"), "active": "ui", "projects": {"ui": {
             "root": str(checkout), "name": "UI fixture", "base": "HEAD", "tickets": str(tickets), "machines": machines}}}))
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 27, width, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", QPICK_CONFIG=str(config), QPICK_OFFLINE="1")
         for key in ("OUT", "TICKETS", "MERGE_DIR"):
             env.pop(key, None)
-        child = subprocess.Popen([str(PROGRAM)], stdin=slave, stdout=slave, stderr=slave, env=env)
+        child = subprocess.Popen([str(PROGRAM), "--project", "ui"], stdin=slave, stdout=slave, stderr=slave, env=env)
         os.close(slave)
         transcript = bytearray()
 
@@ -55,6 +55,8 @@ def smoke(machines, width):
                 collect(0.16)
             if child.poll() is None:
                 os.write(master, b"\x11")
+                collect(0.16)
+                os.write(master, b"k\r")
             collect(0.3)
             code = child.wait(timeout=3)
             if code or b"Traceback" in transcript:

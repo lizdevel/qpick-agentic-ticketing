@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise desk state and Git collection without provider calls."""
+import ast
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 import qartifacts
 import qledger
 import qlimits
+import qssh
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], stderr=subprocess.PIPE)
@@ -37,6 +39,15 @@ with tempfile.TemporaryDirectory(prefix="qpick-check-") as directory:
     run = qledger.start(out, "fixture", "model", "PT-1000", 2, .1)
     qledger.finish(out, run, "finished", {"total_cost_usd": .12, "usage": {"input_tokens": 200, "output_tokens": 50}})
     assert qledger.read(out)[0]["spend_usd"] == .12
+    machine = {"ssh": "example-host", "ssh_port": 2222}
+    assert qssh.arguments(machine, "scp") == ["scp", "-P", "2222", "example-host"]
+    assert qssh.arguments(machine, "ssh") == ["ssh", "-p", "2222", "example-host"]
+    source_tree = ast.parse((ROOT / "qpick").read_text())
+    health = next(ast.literal_eval(node.value) for node in source_tree.body
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == "HEALTH" for target in node.targets))
+    subprocess.run(["sh", "-n"], input=health, text=True, check=True)
+    subprocess.run(["bash", "-n", str(ROOT / "qwork")], check=True)
 
     source, merge = base / "source", base / "merge"
     source.mkdir()

@@ -136,6 +136,28 @@ For this run, do not ask follow-up questions. Complete the work within existing 
     [ "$UM" != default ] || UM=""
     [ "$UE" != default ] || UE=""
     local worker="${QBACKEND:-sophie}" launcher
+    local compact_model="${UM:-}" compact_key="" compact_threshold=""
+    if [ -z "$compact_model" ] && [ -n "${QPICK_MACHINES:-}" ]; then
+      compact_model=$(python3 -c 'import json,sys; print(json.loads(__import__("os").environ["QPICK_MACHINES"]).get(sys.argv[1],{}).get("model",""))' "$worker")
+    fi
+    if [ -z "$compact_model" ]; then
+      case "$worker" in
+        sophie) compact_model=qwen4-35b-a3b;;
+        3060) compact_model=qwen4-35b-a3b;;
+        claude) compact_model=sonnet;;
+      esac
+    fi
+    if [ -s "$OUT/autocompact.session.$id" ]; then
+      compact_threshold=$(cat "$OUT/autocompact.session.$id")
+    elif [ -n "$compact_model" ]; then
+      compact_key=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:16])' "$compact_model")
+      [ ! -s "$OUT/autocompact.model.$worker.$compact_key" ] || compact_threshold=$(cat "$OUT/autocompact.model.$worker.$compact_key")
+    fi
+    if [ -z "$compact_threshold" ] && [ -s "$OUT/autocompact.$worker" ]; then
+      compact_threshold=$(cat "$OUT/autocompact.$worker")
+    fi
+    QAUTOCOMPACT=${compact_threshold:-50}
+    export QAUTOCOMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$QAUTOCOMPACT
     python3 - "$DIR" "$OUT" <<'PY' 2>/dev/null || true
 import json, os, sys
 from pathlib import Path
@@ -259,7 +281,7 @@ $guidance"
   }
   FAST=; { [ -f "$OUT/$id.fast" ] || [ -f "$OUT/fast.${QBACKEND:-sophie}" ]; } && case "${QBACKEND:-sophie}" in copilot|claude|gemini|codex) ;; *) FAST=1;; esac
   [ -n "$FAST" ] && echo "[qwork: fast mode: thinking off, at most 25 turns and ${FASTLIMIT:-15m}; the typecheck and lint check is skipped, so check it later from the Done screen]" >>"$OUT/$id.log"
-  WT=${LIMIT:-30m}; [ -s "$OUT/$id.limit" ] && WT=$(cat "$OUT/$id.limit"); QFAST=; [ -n "$FAST" ] && { WT=${FASTLIMIT:-15m}; QFAST=1; }; export QFAST; QAUTOCOMPACT=$(cat "$OUT/autocompact.${QBACKEND:-sophie}" 2>/dev/null || echo 50); export QAUTOCOMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$QAUTOCOMPACT
+  WT=${LIMIT:-30m}; [ -s "$OUT/$id.limit" ] && WT=$(cat "$OUT/$id.limit"); QFAST=; [ -n "$FAST" ] && { WT=${FASTLIMIT:-15m}; QFAST=1; }; export QFAST
   if [ -f "$OUT/$id.auto" ]; then printf '%s\n' '[qwork: unattended]' >"$OUT/$id.log"; fi
   if [ -s "$OUT/$id.repair-patch" ]; then
     repair_patch=$(cat "$OUT/$id.repair-patch")
